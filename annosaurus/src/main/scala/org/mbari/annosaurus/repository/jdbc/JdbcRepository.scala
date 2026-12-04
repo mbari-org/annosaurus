@@ -59,6 +59,8 @@ class JdbcRepository(entityManagerFactory: EntityManagerFactory, bus: Subject[An
             counts.headOption.getOrElse(0)
         }
         entityManager.close()
+        // runTransactionSync has committed (it throws otherwise), so clients reloading will see the update
+        BulkCrudMessage.publish(BulkCrudMessage.observationsUpdated(update.observationUuids.distinct, n), bus)
         n
 
     def deleteByVideoReferenceUuid(videoReferenceUuid: UUID): DeleteCount =

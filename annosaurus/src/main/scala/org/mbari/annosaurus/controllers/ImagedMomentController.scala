@@ -20,7 +20,7 @@ import io.reactivex.rxjava3.subjects.Subject
 import org.mbari.annosaurus.domain.{ImagedMoment, WindowRequest}
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.rxjava.EventBus
-import org.mbari.annosaurus.messaging.Publisher
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, Publisher}
 import org.mbari.annosaurus.repository.jpa.{BaseDAO, JPADAOFactory}
 import org.mbari.annosaurus.repository.jpa.entity.{AssociationEntity, ImagedMomentEntity}
 import org.mbari.annosaurus.repository.{DAO, ImagedMomentDAO, NotFoundInDatastoreException}
@@ -33,6 +33,7 @@ import java.util.UUID
 import scala.collection.mutable
 import scala.concurrent.{ExecutionContext, Future}
 import scala.jdk.CollectionConverters.*
+import scala.util.Success
 
 /**
  * @author
@@ -514,7 +515,10 @@ class ImagedMomentController(val daoFactory: JPADAOFactory, bus: Subject[Any] = 
 
         def fn(dao: IMDAO): Int =
             dao.moveToVideoReference(newVideoReferenceUuid, uuids, newVideoStartTimestamp)
-        exec(fn)
+        // exec completes after the commit, so clients that reload on this message see the moved data
+        exec(fn).andThen { case Success(n) =>
+            BulkCrudMessage.publish(BulkCrudMessage.imagedMomentsMoved(newVideoReferenceUuid, uuids.distinct, n), bus)
+        }
 
     def update(
         uuid: UUID,

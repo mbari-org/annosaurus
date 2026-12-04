@@ -579,3 +579,48 @@ trait ObservationEndpointsSuite extends EndpointsSuite:
         assertEquals(response.code, StatusCode.Ok)
         observer.assertNoValues()
     }
+
+    test("updateManyObservations publishes a BulkCrudMessage with the observation uuids") {
+        val im               = TestUtils.create(3, 2)
+        val observationUuids = im.flatMap(_.getObservations.asScala.map(_.getUuid)).toSeq
+        val update           = ObservationsUpdate(observationUuids, concept = Some("bulk-concept"))
+
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.ofType(classOf[BulkCrudMessage]).test()
+        val repo      = new JdbcRepository(daoFactory.entityManagerFactory, bus)
+        val busEndpts = new ObservationEndpoints(controller, repo)
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/observations/bulk")
+            .auth
+            .bearer(jwt)
+            .contentType("application/json")
+            .body(update.stringify)
+            .send(newBackendStub(busEndpts.updateManyObservationsImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        assertEquals(
+            observer.values().asScala.toList,
+            List(BulkCrudMessage.observationsUpdated(observationUuids, observationUuids.size))
+        )
+    }
+
+    test("updateManyObservations does not publish when no fields are updated") {
+        val im        = TestUtils.create(1, 2)
+        val update    = ObservationsUpdate(im.flatMap(_.getObservations.asScala.map(_.getUuid)).toSeq)
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val repo      = new JdbcRepository(daoFactory.entityManagerFactory, bus)
+        val busEndpts = new ObservationEndpoints(controller, repo)
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/observations/bulk")
+            .auth
+            .bearer(jwt)
+            .contentType("application/json")
+            .body(update.stringify)
+            .send(newBackendStub(busEndpts.updateManyObservationsImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        observer.assertNoValues()
+    }

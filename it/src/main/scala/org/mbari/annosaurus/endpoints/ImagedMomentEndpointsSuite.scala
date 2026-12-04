@@ -32,6 +32,8 @@ import org.mbari.annosaurus.etc.circe.CirceCodecs.{*, given}
 import org.mbari.annosaurus.etc.jdk.Instants
 import org.mbari.annosaurus.etc.jwt.JwtService
 import org.mbari.annosaurus.etc.sdk.Futures.*
+import io.reactivex.rxjava3.subjects.PublishSubject
+import org.mbari.annosaurus.messaging.BulkCrudMessage
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import sttp.client3.*
 import sttp.model.StatusCode
@@ -665,4 +667,44 @@ trait ImagedMomentEndpointsSuite extends EndpointsSuite:
         val count = checkResponse[Count](response.body)
         assertEquals(count.count.intValue, xs.size)
 
+    }
+
+    private def bulkMoveWithBus(moveRequest: MoveImagedMoments): (StatusCode, List[Any]) =
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val busEndpts = new ImagedMomentEndpoints(new ImagedMomentController(daoFactory, bus))
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/imagedmoments/bulk/move")
+            .header("Authorization", s"Bearer $jwt")
+            .header("Content-Type", "application/json")
+            .body(moveRequest.stringify)
+            .send(newBackendStub(busEndpts.bulkMoveImpl))
+            .join
+        (response.code, observer.values().asScala.toList)
+
+    test("bulkMove publishes a BulkCrudMessage with the new video and the moved uuids") {
+        val xs          = TestUtils.create(4)
+        val newVideoRef = java.util.UUID.randomUUID()
+        val uuids       = xs.map(_.getUuid)
+        val (code, msgs) = bulkMoveWithBus(MoveImagedMoments(newVideoRef, uuids))
+        assertEquals(code, StatusCode.Ok)
+        assertEquals(msgs, List(BulkCrudMessage.imagedMomentsMoved(newVideoRef, uuids, xs.size)))
+    }
+
+    test("bulkMove with videoReferenceTimestamp update publishes one BulkCrudMessage") {
+        val xs          = TestUtils.create(4)
+        val newVideoRef = java.util.UUID.randomUUID()
+        val uuids       = xs.map(_.getUuid)
+        val t0          = Instant.parse("2024-01-01T00:00:00Z")
+        val (code, msgs) = bulkMoveWithBus(MoveImagedMoments(newVideoRef, uuids, Some(t0)))
+        assertEquals(code, StatusCode.Ok)
+        assertEquals(msgs, List(BulkCrudMessage.imagedMomentsMoved(newVideoRef, uuids, xs.size)))
+    }
+
+    test("bulkMove does not publish when no imaged moments match") {
+        val (code, msgs) =
+            bulkMoveWithBus(MoveImagedMoments(java.util.UUID.randomUUID(), Seq(java.util.UUID.randomUUID())))
+        assertEquals(code, StatusCode.Ok)
+        assertEquals(msgs, Nil)
     }
