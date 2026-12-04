@@ -22,6 +22,7 @@ import java.sql.Timestamp;
 import java.util.UUID;
 import org.hibernate.annotations.UuidGenerator;
 import org.mbari.annosaurus.repository.jpa.TransactionLogger;
+import org.mbari.annosaurus.repository.jpa.TransactionNotifier;
 
 @Entity(name = "AncillaryDatum")
 @Table(
@@ -43,7 +44,7 @@ import org.mbari.annosaurus.repository.jpa.TransactionLogger;
                 )
         }
 ) //idx_ancillary_data_fk_im
-@EntityListeners({TransactionLogger.class})
+@EntityListeners({TransactionLogger.class, TransactionNotifier.class})
 @NamedNativeQueries(
         {
                 @NamedNativeQuery(

@@ -46,7 +46,7 @@ import org.mbari.vcr4j.time.Timecode;
         @Index(name = "idx_imaged_moments__timecode", columnList = "timecode"),
     }
 )
-@EntityListeners({ TransactionLogger.class })
+@EntityListeners({TransactionLogger.class, TransactionNotifier.class})
 @NamedNativeQueries(
     {
         @NamedNativeQuery(

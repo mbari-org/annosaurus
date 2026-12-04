@@ -21,8 +21,11 @@ import io.vertx.core.{Vertx, VertxOptions}
 import io.vertx.ext.web.Router
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
-import org.mbari.annosaurus.etc.nats.NatsPublisher
-import org.mbari.annosaurus.etc.zeromq.ZeroMQPublisher
+import org.mbari.annosaurus.etc.nats.Nats
+import org.mbari.annosaurus.etc.rxjava.EventBus
+import org.mbari.annosaurus.etc.sse.SSE
+import org.mbari.annosaurus.etc.zeromq.ZeroMQ
+import org.mbari.annosaurus.messaging.CrudPublisher
 import sttp.tapir.server.vertx.VertxFutureServerInterpreter.VertxFutureToScalaFuture
 import sttp.tapir.server.vertx.{VertxFutureServerInterpreter, VertxFutureServerOptions}
 
@@ -32,8 +35,11 @@ import scala.concurrent.{Await, ExecutionContext}
 object Main:
 
     // hold on to messaging objects so they don't get GC'd
-    private val zmq = ZeroMQPublisher.autowire(AppConfig.DefaultZeroMQConfig)
-    private val nats = NatsPublisher.autowire(AppConfig.DefaultNatsConfig)
+    private val eventBus = EventBus.RxSubject
+    private val crudPublisher = CrudPublisher.autowire(sink = eventBus) // Publish CRUD events to the event bus
+    private val zmq = ZeroMQ.autowire(AppConfig.DefaultZeroMQConfig)
+    private val nats = Nats.autowire(AppConfig.DefaultNatsConfig, source = eventBus)
+    private val sse  = SSE.autowire(AppConfig.DefaultSseConfig, source = eventBus)
     private val log = Loggers(this.getClass)
 
     def main(args: Array[String]): Unit =
@@ -91,6 +97,9 @@ object Main:
                 )
                 ctx.next()
             })
+
+        // Server-Sent Events. A plain Vert.x route because the Future-based Tapir interpreter can't stream.
+        sse.foreach(p => router.get(s"/${AppConfig.DefaultHttpConfig.contextPath}/events").handler(p))
 
         val interpreter = VertxFutureServerInterpreter(serverOptions)
 

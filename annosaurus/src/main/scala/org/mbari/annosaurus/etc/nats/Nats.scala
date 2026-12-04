@@ -16,13 +16,15 @@
 
 package org.mbari.annosaurus.etc.nats
 
-import io.nats.client.Nats
+import io.nats.client.{Nats as JNats}
+import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.disposables.Disposable
 import io.reactivex.rxjava3.schedulers.Schedulers
 import io.reactivex.rxjava3.subjects.Subject
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.rxjava.EventBus
+import org.mbari.annosaurus.messaging.CrudMessage
 import org.mbari.annosaurus.repository.jpa.TransactionNotifier
 
 import java.nio.charset.StandardCharsets
@@ -30,16 +32,32 @@ import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 import scala.util.Try
 import scala.util.control.NonFatal
 
-class NatsPublisher(val url: String, val topic: String, val source: Subject[?], closeOp: () => Unit = () => {}):
+/**
+ * Publishes CRUD messages from an RxJava subject to a NATS topic.
+ *
+ * The publisher subscribes to the supplied source and accepts only `CrudMessage`
+ * events. Accepted messages are placed on an internal queue and published
+ * asynchronously by a daemon worker thread. Each message is serialized to JSON
+ * and sent to the configured NATS topic using UTF-8 encoding.
+ *
+ * If publishing fails, the message is requeued and the publisher attempts to
+ * reconnect to NATS. Reconnection is retried while the publisher remains open,
+ * using exponential backoff up to a maximum delay.
+ *
+ * Call `close()` to stop the worker thread, close the current NATS connection,
+ * dispose the source subscription, and run the configured close operation.
+ *
+ * @param url     the NATS server URL to connect to
+ * @param topic   the NATS subject to publish messages to
+ * @param source  the reactive source from which `CrudMessage` events are received
+ * @param closeOp an optional operation invoked when the publisher is closed
+ */
+class Nats(val url: String, val topic: String, val source: Observable[CrudMessage], closeOp: () => Unit = () => {}) extends AutoCloseable:
 
     private val log                    = Loggers(getClass)
-    @volatile private var nc           = Nats.connect(url)
-    private val queue                  = new LinkedBlockingQueue[NatsMessage]()
-    private val disposable: Disposable = source
-        .ofType(classOf[NatsMessage])
-        .subscribeOn(Schedulers.io())
-        .distinct()
-        .subscribe(m => queue.offer(m))
+    @volatile private var nc           = JNats.connect(url)
+    private val queue                  = new LinkedBlockingQueue[CrudMessage]()
+    private val disposable: Disposable = source.subscribe(m => queue.offer(m))
 
     @volatile var ok = true
 
@@ -60,7 +78,7 @@ class NatsPublisher(val url: String, val topic: String, val source: Subject[?], 
     thread.setDaemon(true)
     thread.start()
 
-    private def publish(msg: NatsMessage): Unit =
+    private def publish(msg: CrudMessage): Unit = {
         try
             nc.publish(topic, msg.toJson.getBytes(StandardCharsets.UTF_8))
         catch
@@ -68,6 +86,7 @@ class NatsPublisher(val url: String, val topic: String, val source: Subject[?], 
                 log.atWarn.withCause(e).log("Failed to publish to NATS, requeueing message and reconnecting")
                 queue.offer(msg)
                 reconnect()
+    }
 
     private def reconnect(): Unit =
         var delay    = 1000L
@@ -76,7 +95,7 @@ class NatsPublisher(val url: String, val topic: String, val source: Subject[?], 
             Try(nc.close())
             try
                 log.atInfo.log(s"Attempting to reconnect to NATS at $url ...")
-                nc = Nats.connect(url)
+                nc = JNats.connect(url)
                 connected = true
                 log.atInfo.log("Reconnected to NATS successfully")
             catch
@@ -85,49 +104,47 @@ class NatsPublisher(val url: String, val topic: String, val source: Subject[?], 
                     Thread.sleep(delay)
                     delay = Math.min(delay * 2, 30000L)
 
-    def close(): Unit =
+    override def close(): Unit =
         ok = false
         Try(nc.close())
         disposable.dispose()
         closeOp()
 
-object NatsPublisher:
+object Nats:
 
     private val log = Loggers(getClass)
 
+
     /**
-     * Creates a NatsPublisher if the config contains NATS info. Otherwise returns None.
+     * Creates a NATS publisher when configuration is present and enabled.
      *
-     * @param opt The NATS config infor. The Config parser may not contain info for NATS. If it doesn't it returns None.
-     * @param subject The RX subjectd to listen for NatsMessages. This is typically the EventBus.RxSubject but can be overridden for testing.
-     *                NatsMessage are converted to JSON and published to NATS.
-     * @return
+     * Attempts to initialize a publisher using the configured NATS URL and topic,
+     * subscribing it to the supplied source. If no configuration is provided, the
+     * configuration is disabled, or initialization fails, no publisher is returned.
+     * Initialization failures are logged.
+     *
+     * @param opt    optional NATS configuration used to create the publisher
+     * @param source the reactive source from which messages are received. This is typically the `sink`
+     *  used by @CrudPublisher to publish messages from the database transaction notifier.
+     * @return an optional NATS publisher, or `None` when NATS is not configured, disabled, or initialization fails
      */
-    def autowire(
-        opt: Option[NatsConfig],
-        subject: Subject[Any] = EventBus.RxSubject
-    ): Option[NatsPublisher] = {
+    def autowire(opt: Option[NatsConfig], source: Observable[?]): Option[Nats] =
         val x = try
             for
                 config <- opt
                 if config.enable
-            yield
-                val source = TransactionNotifier.getRxSubject
-
-                // Translates TransactionNotifier messages to NatsMessages and forwards to subject
-                val bridge = new NatsBridge(source, subject)
-
-                val closeOp = () => bridge.close()
-                new NatsPublisher(config.url, config.topic, subject, closeOp)
-        catch
+            yield {
+                val natsSource = NatsObservable(source)    
+                new Nats(config.url, config.topic, natsSource)
+            } catch
             case NonFatal(e) =>
                 log.atError.withCause(e).log("Failed to initialize NATS publisher")
                 None
         log(x)
         x
-    }
 
-    def log(opt: Option[NatsPublisher]): Unit = opt match
+
+    def log(opt: Option[Nats]): Unit = opt match
         case None    => log.atInfo.log("NATS is not enabled/configured")
         case Some(p) =>
             log.atInfo.log(s"NATS is publishing annotations to '${p.url}' using topic '${p.topic}'")

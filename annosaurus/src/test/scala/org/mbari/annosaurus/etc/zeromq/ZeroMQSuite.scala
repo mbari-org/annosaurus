@@ -26,13 +26,13 @@ import org.mbari.annosaurus.domain.Annotation
 import org.mbari.annosaurus.domain.Association
 import org.mbari.annosaurus.etc.rxjava.EventBus
 
-class ZeroMQPublisherSuite extends munit.FunSuite {
+class ZeroMQSuite extends munit.FunSuite {
 
     val context = new ZContext()
 
     test("publish annotations") {
         val port = 9997
-        val mq   = new ZeroMQPublisher("test", port, EventBus.RxSubject)
+        val mq   = new ZeroMQ("test", port, EventBus.RxSubject)
 
         // Counts messages recieved
         @volatile
@@ -81,7 +81,7 @@ class ZeroMQPublisherSuite extends munit.FunSuite {
 
     test("publish many annotations from multiple threads") {
         val port = 9997
-        val mq   = new ZeroMQPublisher("test", port, EventBus.RxSubject)
+        val mq   = new ZeroMQ("test", port, EventBus.RxSubject)
 
         // Counts messages recieved
         @volatile
@@ -130,7 +130,7 @@ class ZeroMQPublisherSuite extends munit.FunSuite {
 
     test("publish associations") {
         val port = 9997
-        val mq   = new ZeroMQPublisher("test", port, EventBus.RxSubject)
+        val mq   = new ZeroMQ("test", port, EventBus.RxSubject)
 
         // Counts messages recieved
         @volatile

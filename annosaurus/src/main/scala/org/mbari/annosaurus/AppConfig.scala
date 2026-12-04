@@ -23,6 +23,7 @@ import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.jwt.JwtService
 import org.mbari.annosaurus.etc.nats.NatsConfig
+import org.mbari.annosaurus.etc.sse.SseConfig
 import org.mbari.annosaurus.etc.zeromq.ZeroMQConfig
 
 import scala.util.Try
@@ -78,6 +79,16 @@ object AppConfig:
         catch
             case NonFatal(e) =>
                 log.atWarn.withCause(e).log("Failed to load NATS configuration")
+                None
+
+    lazy val DefaultSseConfig: Option[SseConfig] =
+        try
+            val enable = Config.getBoolean("messaging.sse.enable")
+            val keepAliveMillis = Config.getLong("messaging.sse.keepalive")
+            Some(SseConfig(enable, keepAliveMillis))
+        catch
+            case NonFatal(e) =>
+                log.atWarn.withCause(e).log("Failed to load SSE configuration")
                 None
 
     lazy val DefaultDatabaseConfig: DatabaseConfig = DatabaseConfig(
