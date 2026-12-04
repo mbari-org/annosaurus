@@ -7,7 +7,7 @@ javacOptions ++= Seq("--release", "21")
 licenses         := Seq("Apache-2.0" -> uri("http://www.apache.org/licenses/LICENSE-2.0"))
 organization     := "org.mbari"
 organizationName := "Monterey Bay Aquarium Research Institute"
-scalaVersion     := "3.10.0"
+scalaVersion     := "3.10.1"
 // scalaVersion     := "3.3.1" // Fails. See https://github.com/lampepfl/dotty/issues/17069#issuecomment-1763053572
 scalacOptions ++= Seq(
     "-deprecation",  // Emit warning and location for usages of deprecated APIs.

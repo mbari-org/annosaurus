@@ -163,8 +163,8 @@ trait FastAnnotationEndpointsSuite extends EndpointsSuite:
         assertEquals(gr.maxLatitude, maxLat)
         assertEquals(gr.minLongitude, minLon)
         assertEquals(gr.maxLongitude, maxLon)
-        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001)
-        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001)
+        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001F)
+        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001F)
 
     }
 
@@ -203,8 +203,8 @@ trait FastAnnotationEndpointsSuite extends EndpointsSuite:
         assertEquals(gr.maxLatitude, maxLat)
         assertEquals(gr.minLongitude, minLon)
         assertEquals(gr.maxLongitude, maxLon)
-        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001)
-        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001)
+        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001F)
+        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001F)
 
     }
 
