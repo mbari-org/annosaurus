@@ -21,6 +21,7 @@ import io.vertx.core.{Vertx, VertxOptions}
 import io.vertx.ext.web.Router
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
+import org.mbari.annosaurus.etc.jwt.JwtAuthHandler
 import org.mbari.annosaurus.etc.nats.Nats
 import org.mbari.annosaurus.etc.rxjava.EventBus
 import org.mbari.annosaurus.etc.sse.SSE
@@ -88,7 +89,8 @@ object Main:
            .handler(ctx => {
                 val start  = System.currentTimeMillis()
                 val method = ctx.request().method()
-                val path   = ctx.request().uri()
+                // Redacted: SSE clients may pass their JWT as ?token=
+                val path   = JwtAuthHandler.redact(ctx.request().uri())
                 val remoteAddress = Option(ctx.request().getHeader("X-Real-IP")).getOrElse(ctx.request().remoteAddress().host())
                 debugLogger.log(s"→ $method $path from $remoteAddress")
                 ctx.addEndHandler(_ =>
@@ -98,8 +100,15 @@ object Main:
                 ctx.next()
             })
 
-        // Server-Sent Events. A plain Vert.x route because the Future-based Tapir interpreter can't stream.
-        sse.foreach(p => router.get(s"/${AppConfig.DefaultHttpConfig.contextPath}/events").handler(p))
+        // Server-Sent Events. A plain Vert.x route because the Future-based Tapir interpreter can't stream. Tapir's
+        // secureEndpoint doesn't apply here, so JwtAuthHandler enforces the same bearer token before the stream opens.
+        // Browser EventSource can't set headers, so ?token=<jwt> is also accepted here; every URI we log is redacted.
+        sse.foreach(p =>
+            router
+                .get(s"/${AppConfig.DefaultHttpConfig.contextPath}/events")
+                .handler(JwtAuthHandler(AppConfig.DefaultJwtService, allowQueryToken = true))
+                .handler(p)
+        )
 
         val interpreter = VertxFutureServerInterpreter(serverOptions)
 
@@ -146,13 +155,13 @@ object Main:
                             // Log at WARN — this is a client error, not a server fault.
                             // Avoid calling ctx.request().path() here as path normalization is
                             // what threw in the first place; use uri() for the raw, unnormalized value.
-                            log.atWarn.withCause(ctx.failure()).log(s"Bad request (malformed URL): ${ctx.request().uri()}")
+                            log.atWarn.withCause(ctx.failure()).log(s"Bad request (malformed URL): ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(400).end()
                         case Some(t) =>
-                            log.atError.withCause(t).log(s"Unhandled exception in route: ${ctx.request().uri()}")
+                            log.atError.withCause(t).log(s"Unhandled exception in route: ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(500).end()
                         case None    =>
-                            log.atError.log(s"Error 500 in route: ${ctx.request().uri()}")
+                            log.atError.log(s"Error 500 in route: ${JwtAuthHandler.redact(ctx.request().uri())}")
                             if !ctx.response().ended() then ctx.response().setStatusCode(500).end()
             )
 
