@@ -16,10 +16,10 @@
 
 package org.mbari.annosaurus.etc.nats
 
-import io.nats.client.Nats
+import io.nats.client.Nats as NatsClient
 import io.reactivex.rxjava3.subjects.PublishSubject
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
-import org.mbari.annosaurus.messaging.CrudMessage
+import org.mbari.annosaurus.messaging.{CrudMessage, CrudPublisher}
 import org.mbari.annosaurus.repository.jpa.TransactionNotifier
 import org.mbari.annosaurus.repository.jpa.entity.{AssociationEntity, ObservationEntity}
 import org.testcontainers.containers.GenericContainer
@@ -41,14 +41,17 @@ class NatsSuite extends munit.FunSuite:
     val natsUrl = s"nats://localhost:${container.getMappedPort(4222)}"
     val topic   = "test.annotations"
 
-    // Dedicated subject so tests are isolated from the global EventBus
-    val subject   = PublishSubject.create[Any]().toSerialized
+    // Dedicated subjects so tests are isolated from the global TransactionNotifier and EventBus. As in Main,
+    // CrudPublisher turns transaction notifications into CrudMessages on the bus that Nats listens to.
+    val notifications = PublishSubject.create[Any]().toSerialized
+    val subject       = PublishSubject.create[Any]().toSerialized
+    val crudPublisher = new CrudPublisher(notifications, subject)
     val config    = NatsConfig(url = natsUrl, enable = true, topic = topic)
     val publisher = Nats.autowire(Some(config), subject)
         .getOrElse(fail("NatsPublisher.autowire returned None"))
 
     // Subscriber that collects raw JSON from NATS into a queue
-    val nc       = Nats.connect(natsUrl)
+    val nc       = NatsClient.connect(natsUrl)
     val received = new LinkedBlockingQueue[String]()
     val dispatcher = nc.createDispatcher(msg =>
         received.offer(new String(msg.getData, StandardCharsets.UTF_8))
@@ -57,6 +60,7 @@ class NatsSuite extends munit.FunSuite:
     Thread.sleep(200) // let the subscription establish before tests run
 
     override def afterAll(): Unit =
+        crudPublisher.close()
         publisher.close()
         nc.close()
 
@@ -71,7 +75,7 @@ class NatsSuite extends munit.FunSuite:
         }
 
     def fireEvent(action: TransactionNotifier.Action, clazz: Class[?], uuid: UUID): Unit =
-        TransactionNotifier.getRxSubject().onNext(
+        notifications.onNext(
             new TransactionNotifier.Message(action, clazz, uuid)
         )
 
@@ -82,7 +86,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.CREATE, classOf[ObservationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.CREATED, CrudMessage.DataTypes.OBSERVATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.Observation, uuid))
         )
 
     test("publishes UPDATED message when an ObservationEntity is updated"):
@@ -90,7 +94,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.UPDATE, classOf[ObservationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.UPDATED, CrudMessage.DataTypes.OBSERVATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Updated, CrudMessage.DataTypes.Observation, uuid))
         )
 
     test("publishes DELETED message when an ObservationEntity is removed"):
@@ -98,7 +102,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.REMOVE, classOf[ObservationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.DELETED, CrudMessage.DataTypes.OBSERVATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Deleted, CrudMessage.DataTypes.Observation, uuid))
         )
 
     test("publishes CREATED message when an AssociationEntity is persisted"):
@@ -106,7 +110,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.CREATE, classOf[AssociationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.CREATED, CrudMessage.DataTypes.ASSOCIATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.Association, uuid))
         )
 
     test("publishes UPDATED message when an AssociationEntity is updated"):
@@ -114,7 +118,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.UPDATE, classOf[AssociationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.UPDATED, CrudMessage.DataTypes.ASSOCIATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Updated, CrudMessage.DataTypes.Association, uuid))
         )
 
     test("publishes DELETED message when an AssociationEntity is removed"):
@@ -122,7 +126,7 @@ class NatsSuite extends munit.FunSuite:
         fireEvent(TransactionNotifier.Action.REMOVE, classOf[AssociationEntity], uuid)
         assertEquals(
             pollMessage(),
-            Some(CrudMessage(CrudMessage.Actions.DELETED, CrudMessage.DataTypes.ASSOCIATION, uuid))
+            Some(CrudMessage(CrudMessage.Actions.Deleted, CrudMessage.DataTypes.Association, uuid))
         )
 
     test("does not publish for unrecognised entity types"):

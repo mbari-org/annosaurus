@@ -23,21 +23,16 @@ import io.vertx.ext.web.RoutingContext
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.sse.SseObservable.ServerSentEvent
-import org.mbari.annosaurus.messaging.CrudMessage
 
-import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import scala.util.Try
 import scala.util.control.NonFatal
 
 /**
- * Vert.x route handler that streams SseMessages to a client as Server-Sent Events. Each request gets its own
- * subscription to the source, which is released when the client disconnects.
+ * Vert.x route handler that streams ServerSentEvents to a client. Each request gets its own subscription to the
+ * source, which is released when the client disconnects.
  *
- * An optional `video_reference_uuid` query parameter limits the stream to events for that video, including
- * annotations moved away from it.
- *
- * @param source The stream of messages. Only SseMessages are sent; everything else is ignored.
+ * @param source The events to send, already formatted for the wire. Use [[SseObservable]] to build them from
+ *   CrudMessages.
  * @param keepAliveMillis How often a `: ping` comment is sent so that proxies don't close idle connections
  */
 class SSE(source: Observable[ServerSentEvent], keepAliveMillis: Long = 30000L) extends Handler[RoutingContext]:

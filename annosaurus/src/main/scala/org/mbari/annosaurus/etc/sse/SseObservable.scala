@@ -19,9 +19,6 @@ package org.mbari.annosaurus.etc.sse
 import io.reactivex.rxjava3.core.Observable
 import org.mbari.annosaurus.messaging.CrudMessage
 
-import java.util.UUID
-import java.util.concurrent.TimeUnit
-import scala.collection.mutable
 
 object SseObservable {
 
