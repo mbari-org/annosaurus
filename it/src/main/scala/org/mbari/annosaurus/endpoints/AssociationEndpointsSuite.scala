@@ -31,6 +31,10 @@ import org.mbari.annosaurus.etc.circe.CirceCodecs.{*, given}
 import org.mbari.annosaurus.etc.jwt.JwtService
 import org.mbari.annosaurus.etc.sdk.Futures.*
 import org.mbari.annosaurus.etc.sdk.Reflect
+import io.reactivex.rxjava3.subjects.PublishSubject
+import org.mbari.annosaurus.messaging.BulkCrudMessage
+
+import java.util.UUID
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import sttp.client3.*
 import sttp.model.StatusCode
@@ -537,4 +541,51 @@ trait AssociationEndpointsSuite extends EndpointsSuite:
                 assertEquals(obtained.concept_associations.size, dtos.size)
                 // TODO check that the associations are the same
         )
+    }
+
+    test("renameToConcept publishes a BulkCrudMessage after the rename commits") {
+        val xs        = TestUtils.create(2, 2, 2)
+        val toConcept = s"to-concept-${xs.head.getVideoReferenceUuid}"
+        val updated   = (for
+            x    <- xs
+            o    <- x.getObservations.asScala
+            a    <- o.getAssociations.asScala
+        yield controller.update(a.getUuid, toConcept = Some(toConcept)).join).flatten
+
+        val bus          = PublishSubject.create[Any]()
+        val observer     = bus.ofType(classOf[BulkCrudMessage]).test()
+        val busEndpts    = new AssociationEndpoints(new AssociationController(daoFactory, bus))
+        val newToConcept = s"$toConcept-new"
+        val jwt          = jwtService.authorize("foo").orNull
+        val response     = basicRequest
+            .put(uri"http://test.com/v1/associations/toconcept/rename")
+            .auth
+            .bearer(jwt)
+            .body(RenameConcept(newToConcept, toConcept).stringify)
+            .contentType("application/json")
+            .send(newBackendStub(busEndpts.renameToConceptImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        assertEquals(
+            observer.values().asScala.toList,
+            List(BulkCrudMessage.toConceptRenamed(toConcept, newToConcept, updated.size))
+        )
+    }
+
+    test("renameToConcept does not publish when no associations match") {
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val busEndpts = new AssociationEndpoints(new AssociationController(daoFactory, bus))
+        val missing   = s"missing-${UUID.randomUUID()}"
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/associations/toconcept/rename")
+            .auth
+            .bearer(jwt)
+            .body(RenameConcept(s"$missing-new", missing).stringify)
+            .contentType("application/json")
+            .send(newBackendStub(busEndpts.renameToConceptImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        observer.assertNoValues()
     }

@@ -19,13 +19,14 @@ package org.mbari.annosaurus.controllers
 import io.reactivex.rxjava3.subjects.Subject
 import org.mbari.annosaurus.domain.{Association, ConceptAssociation, ConceptAssociationRequest, ConceptAssociationResponse}
 import org.mbari.annosaurus.etc.rxjava.EventBus
-import org.mbari.annosaurus.messaging.Publisher
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, Publisher}
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import org.mbari.annosaurus.repository.jpa.entity.AssociationEntity
 import org.mbari.annosaurus.repository.{AssociationDAO, NotFoundInDatastoreException}
 
 import java.util.UUID
 import scala.concurrent.{ExecutionContext, Future}
+import scala.util.Success
 
 /**
  * @author
@@ -168,4 +169,7 @@ class AssociationController(
         ec: ExecutionContext
     ): Future[Int] =
         def fn(dao: ADAO): Int = dao.updateToConcept(oldToConcept, newToConcept)
-        exec(fn)
+        // exec completes after the commit, so clients that reload on this message see the renamed data
+        exec(fn).andThen { case Success(n) =>
+            BulkCrudMessage.publish(BulkCrudMessage.toConceptRenamed(oldToConcept, newToConcept, n), bus)
+        }

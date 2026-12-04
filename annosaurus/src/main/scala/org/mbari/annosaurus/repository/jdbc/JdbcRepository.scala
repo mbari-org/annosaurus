@@ -16,6 +16,7 @@
 
 package org.mbari.annosaurus.repository.jdbc
 
+import io.reactivex.rxjava3.subjects.Subject
 import jakarta.persistence.{EntityManager, EntityManagerFactory, Query}
 import org.hibernate.jpa.HibernateHints
 import org.mbari.annosaurus.domain.{
@@ -29,6 +30,8 @@ import org.mbari.annosaurus.domain.{
     QueryConstraints
 }
 import org.mbari.annosaurus.etc.jdk.Loggers.given
+import org.mbari.annosaurus.etc.rxjava.EventBus
+import org.mbari.annosaurus.messaging.BulkCrudMessage
 import org.mbari.annosaurus.repository.jpa.extensions.*
 
 import java.time.Instant
@@ -41,8 +44,10 @@ import scala.util.control.NonFatal
  * requests when looking up annotations. For 1000 rows that 4001 database calls which is very SLOW!!. With SQL we can
  * fetch annotations for a video using 3 database queries which is so amazingly fast compared to JPA.
  * @param entityManagerFactory
+ * @param bus
+ *   Where [[BulkCrudMessage]]s are sent after bulk writes commit
  */
-class JdbcRepository(entityManagerFactory: EntityManagerFactory):
+class JdbcRepository(entityManagerFactory: EntityManagerFactory, bus: Subject[Any] = EventBus.RxSubject):
 
     private val log = System.getLogger(getClass.getName)
 
@@ -88,6 +93,10 @@ class JdbcRepository(entityManagerFactory: EntityManagerFactory):
                 counts(4)  // imaged moments
             )
             transaction.commit()
+            BulkCrudMessage.publish(
+                BulkCrudMessage.videoReferenceDeleted(videoReferenceUuid, deleteCount.imagedMomentCount),
+                bus
+            )
         catch
             case NonFatal(e) =>
                 val errorMessage = s"A(n) ${e.getClass} was thrown. It reports: `${e.getMessage}`"

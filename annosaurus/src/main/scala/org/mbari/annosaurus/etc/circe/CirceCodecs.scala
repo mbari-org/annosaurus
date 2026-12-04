@@ -20,7 +20,7 @@ import io.circe.*
 import io.circe.generic.semiauto.*
 import io.circe.syntax.*
 import org.mbari.annosaurus.domain.*
-import org.mbari.annosaurus.messaging.CrudMessage
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage}
 import org.mbari.annosaurus.repository.query.{Constraint, JDBC, Query}
 import org.mbari.annosaurus.util.HexUtil
 
@@ -334,6 +334,8 @@ object CirceCodecs:
 
     given crudMessageEncoder: Encoder[CrudMessage] = deriveEncoder
     given crudMessageDecoder: Decoder[CrudMessage] = deriveDecoder
+    given bulkCrudMessageEncoder: Encoder[BulkCrudMessage] = deriveEncoder
+    given bulkCrudMessageDecoder: Decoder[BulkCrudMessage] = deriveDecoder
 
 
     // Custom Decoder for Constraint

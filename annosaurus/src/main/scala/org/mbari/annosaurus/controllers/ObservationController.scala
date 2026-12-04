@@ -19,7 +19,7 @@ package org.mbari.annosaurus.controllers
 import io.reactivex.rxjava3.subjects.Subject
 import org.mbari.annosaurus.domain.Observation
 import org.mbari.annosaurus.etc.rxjava.EventBus
-import org.mbari.annosaurus.messaging.{Publisher}
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, Publisher}
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import org.mbari.annosaurus.repository.jpa.entity.ObservationEntity
 import org.mbari.annosaurus.repository.{NotFoundInDatastoreException, ObservationDAO}
@@ -27,6 +27,7 @@ import org.mbari.annosaurus.repository.{NotFoundInDatastoreException, Observatio
 import java.time.{Duration, Instant}
 import java.util.UUID
 import scala.concurrent.{ExecutionContext, Future}
+import scala.util.Success
 
 /**
  * @author
@@ -203,7 +204,10 @@ class ObservationController(
         ec: ExecutionContext
     ): Future[Int] =
         def fn(dao: ODAO): Int = dao.updateConcept(oldConcept, newConcept)
-        exec(fn)
+        // exec completes after the commit, so clients that reload on this message see the renamed data
+        exec(fn).andThen { case Success(n) =>
+            BulkCrudMessage.publish(BulkCrudMessage.conceptRenamed(oldConcept, newConcept, n), bus)
+        }
 
     private def deleteFunction(dao: ODAO, uuid: UUID): Boolean =
         dao.findByUUID(uuid) match

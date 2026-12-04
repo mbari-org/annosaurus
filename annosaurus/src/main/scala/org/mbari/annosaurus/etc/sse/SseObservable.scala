@@ -17,11 +17,15 @@
 package org.mbari.annosaurus.etc.sse
 
 import io.reactivex.rxjava3.core.Observable
-import org.mbari.annosaurus.messaging.CrudMessage
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage}
+
+import java.util.Optional
 
 
 object SseObservable {
 
+    // SSE's are just strings, but we want to distinguish them from other strings in the type system. 
+    // This is an opaque type, so it will be erased to String at runtime, but the compiler will treat it as a distinct type.
     opaque type ServerSentEvent = String
 
     object ServerSentEvent:
@@ -30,9 +34,23 @@ object SseObservable {
             def value: String = e
 
 
+    /** SSE event name for a [[BulkCrudMessage]]. Clients should reload the data the message describes. */
+    val ReloadEvent: String = "reload"
+
+    /**
+     * Formats messages for the wire. A [[CrudMessage]] becomes an event named after its action (`created`, `updated`,
+     * `deleted`); a [[BulkCrudMessage]] becomes a `reload` event. Everything else is dropped. A single subscription is
+     * used so that events keep the order in which they were published.
+     */
     def apply(source: Observable[?]): Observable[ServerSentEvent] =
-        source.ofType(classOf[CrudMessage])
-            .map(msg => ServerSentEvent(s"event: ${msg.action.toLowerCase()}\ndata: ${msg.toJson}\n\n"))
+        source.mapOptional[ServerSentEvent] {
+            case msg: CrudMessage     => Optional.of(format(msg.action.toLowerCase(), msg.toJson))
+            case msg: BulkCrudMessage => Optional.of(format(ReloadEvent, msg.toJson))
+            case _                    => Optional.empty()
+        }
+
+    private def format(event: String, json: String): ServerSentEvent =
+        ServerSentEvent(s"event: $event\ndata: $json\n\n")
 
 
 }

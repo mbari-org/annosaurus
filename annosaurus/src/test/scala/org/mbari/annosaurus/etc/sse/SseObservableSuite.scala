@@ -19,7 +19,7 @@ package org.mbari.annosaurus.etc.sse
 import io.reactivex.rxjava3.subjects.PublishSubject
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
 import org.mbari.annosaurus.etc.sse.SseObservable.ServerSentEvent
-import org.mbari.annosaurus.messaging.CrudMessage
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage}
 import org.mbari.annosaurus.messaging.CrudMessage.{Actions, DataTypes}
 
 import java.util.UUID
@@ -63,10 +63,28 @@ class SseObservableSuite extends munit.FunSuite:
         val data   = lines(1).stripPrefix("data: ")
         assertEquals(io.circe.parser.decode[CrudMessage](data), Right(msg))
 
-    test("ignores values that are not CrudMessages"):
+    test("ignores values that are not CrudMessages or BulkCrudMessages"):
         val msg = CrudMessage(Actions.Created, DataTypes.ImagedMoment, UUID.randomUUID())
         val events = eventsFor("a string", 42, UUID.randomUUID(), msg, Some(msg))
         assertEquals(events, List(s"event: created\ndata: ${msg.toJson}\n\n"))
 
     test("emits nothing when the source emits nothing"):
         assertEquals(eventsFor(), Nil)
+
+    test("formats a BulkCrudMessage as a reload event"):
+        val msg = BulkCrudMessage.conceptRenamed("Nanomia", "Nanomia bijuga", 12)
+        assertEquals(eventsFor(msg), List(s"event: reload\ndata: ${msg.toJson}\n\n"))
+
+    test("reload data is a single line of JSON that decodes back to the message"):
+        val msg   = BulkCrudMessage.videoReferenceDeleted(UUID.randomUUID(), 5)
+        val lines = eventsFor(msg).head.stripSuffix("\n\n").split("\n").toList
+        assertEquals(lines.size, 2)
+        assertEquals(io.circe.parser.decode[BulkCrudMessage](lines(1).stripPrefix("data: ")), Right(msg))
+
+    test("keeps the publication order of mixed CrudMessages and BulkCrudMessages"):
+        val a      = CrudMessage(Actions.Created, DataTypes.Observation, UUID.randomUUID())
+        val b      = BulkCrudMessage.toConceptRenamed("old", "new", 3)
+        val c      = CrudMessage(Actions.Deleted, DataTypes.Association, UUID.randomUUID())
+        val d      = BulkCrudMessage.videoReferenceDeleted(UUID.randomUUID(), 7)
+        val names  = eventsFor(a, b, c, d).map(_.linesIterator.next())
+        assertEquals(names, List("event: created", "event: reload", "event: deleted", "event: reload"))
