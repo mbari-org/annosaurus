@@ -16,12 +16,13 @@
 
 package org.mbari.annosaurus.etc.nats
 
-import io.nats.client.Nats as NatsClient
+import io.nats.client.impl.Headers
+import io.nats.client.{Message as NatsMessage, Nats as NatsClient}
 import io.reactivex.rxjava3.subjects.PublishSubject
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
-import org.mbari.annosaurus.messaging.{CrudMessage, CrudPublisher}
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, CrudPublisher, Message}
 import org.mbari.annosaurus.repository.jpa.TransactionNotifier
-import org.mbari.annosaurus.repository.jpa.entity.{AssociationEntity, ObservationEntity}
+import org.mbari.annosaurus.repository.jpa.entity.{AssociationEntity, ImagedMomentEntity, ObservationEntity}
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
 
@@ -50,14 +51,21 @@ class NatsSuite extends munit.FunSuite:
     val publisher = Nats.autowire(Some(config), subject)
         .getOrElse(fail("NatsPublisher.autowire returned None"))
 
-    // Subscriber that collects raw JSON from NATS into a queue
-    val nc       = NatsClient.connect(natsUrl)
-    val received = new LinkedBlockingQueue[String]()
-    val dispatcher = nc.createDispatcher(msg =>
+    // Subscriber that collects raw JSON (and the full NATS messages, for headers) from NATS into queues
+    val nc          = NatsClient.connect(natsUrl)
+    val received    = new LinkedBlockingQueue[String]()
+    val receivedRaw = new LinkedBlockingQueue[NatsMessage]()
+    val dispatcher  = nc.createDispatcher(msg =>
+        receivedRaw.offer(msg)
         received.offer(new String(msg.getData, StandardCharsets.UTF_8))
     )
     dispatcher.subscribe(topic)
-    Thread.sleep(200) // let the subscription establish before tests run
+
+    // What the publisher reports as coming from other instances
+    val remoteReceived = new LinkedBlockingQueue[Message[?]]()
+    publisher.remote.subscribe(m => remoteReceived.offer(m))
+
+    Thread.sleep(200) // let the subscriptions establish before tests run
 
     override def afterAll(): Unit =
         crudPublisher.close()
@@ -67,12 +75,22 @@ class NatsSuite extends munit.FunSuite:
     // --- helpers ---
 
     /** Drains the queue before each test to prevent cross-test interference. */
-    override def beforeEach(context: BeforeEach): Unit = received.clear()
+    override def beforeEach(context: BeforeEach): Unit =
+        received.clear()
+        receivedRaw.clear()
+        remoteReceived.clear()
 
     def pollMessage(timeoutMs: Long = 3000): Option[CrudMessage] =
         Option(received.poll(timeoutMs, TimeUnit.MILLISECONDS)).flatMap { json =>
             io.circe.parser.decode[CrudMessage](json).toOption
         }
+
+    def pollRemote(timeoutMs: Long = 3000): Option[Message[?]] =
+        Option(remoteReceived.poll(timeoutMs, TimeUnit.MILLISECONDS))
+
+    /** Publishes JSON to the topic as another annosaurus instance would */
+    def publishAsOtherInstance(json: String, origin: String = UUID.randomUUID().toString): Unit =
+        nc.publish(topic, new Headers().put(Nats.OriginHeader, origin), json.getBytes(StandardCharsets.UTF_8))
 
     def fireEvent(action: TransactionNotifier.Action, clazz: Class[?], uuid: UUID): Unit =
         notifications.onNext(
@@ -132,3 +150,60 @@ class NatsSuite extends munit.FunSuite:
     test("does not publish for unrecognised entity types"):
         fireEvent(TransactionNotifier.Action.CREATE, classOf[String], UUID.randomUUID())
         assertEquals(pollMessage(timeoutMs = 500), None)
+
+    test("publishes CrudMessages for data types other than Observation and Association"):
+        val uuid = UUID.randomUUID()
+        fireEvent(TransactionNotifier.Action.CREATE, classOf[ImagedMomentEntity], uuid)
+        assertEquals(
+            pollMessage(),
+            Some(CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.ImagedMoment, uuid))
+        )
+
+    test("publishes BulkCrudMessages"):
+        val msg = BulkCrudMessage.conceptRenamed("Nanomia", "Nanomia bijuga", 12)
+        subject.onNext(msg)
+        val json = Option(received.poll(3000, TimeUnit.MILLISECONDS))
+        assertEquals(json.flatMap(j => io.circe.parser.decode[BulkCrudMessage](j).toOption), Some(msg))
+
+    test("tags published messages with this instance's origin header"):
+        fireEvent(TransactionNotifier.Action.CREATE, classOf[ObservationEntity], UUID.randomUUID())
+        val msg = Option(receivedRaw.poll(3000, TimeUnit.MILLISECONDS)).getOrElse(fail("no message published"))
+        assertEquals(msg.getHeaders.getFirst(Nats.OriginHeader), publisher.instanceId)
+
+    test("does not report its own messages as remote"):
+        fireEvent(TransactionNotifier.Action.CREATE, classOf[ObservationEntity], UUID.randomUUID())
+        assert(pollMessage().isDefined, "message should still be published")
+        assertEquals(pollRemote(timeoutMs = 500), None)
+
+    test("reports CrudMessages published by other instances as remote"):
+        val msg = CrudMessage(CrudMessage.Actions.Updated, CrudMessage.DataTypes.ImageReference, UUID.randomUUID())
+        publishAsOtherInstance(msg.toJson)
+        assertEquals(pollRemote(), Some(msg))
+
+    test("reports BulkCrudMessages published by other instances as remote"):
+        val msg = BulkCrudMessage.videoReferenceDeleted(UUID.randomUUID(), 3)
+        publishAsOtherInstance(msg.toJson)
+        assertEquals(pollRemote(), Some(msg))
+
+    test("reports messages without an origin header as remote"):
+        val msg = CrudMessage(CrudMessage.Actions.Deleted, CrudMessage.DataTypes.Observation, UUID.randomUUID())
+        nc.publish(topic, msg.toJson.getBytes(StandardCharsets.UTF_8))
+        assertEquals(pollRemote(), Some(msg))
+
+    test("ignores messages on the topic that are not CRUD messages"):
+        publishAsOtherInstance("""{"hello":"world"}""")
+        assertEquals(pollRemote(timeoutMs = 500), None)
+
+    test("a change made through one instance reaches the other instance"):
+        val otherSubject   = PublishSubject.create[Any]().toSerialized
+        val other          = Nats.autowire(Some(config), otherSubject).getOrElse(fail("second instance failed"))
+        val otherRemote    = new LinkedBlockingQueue[Message[?]]()
+        other.remote.subscribe(m => otherRemote.offer(m))
+        Thread.sleep(200)
+        try
+            val uuid = UUID.randomUUID()
+            fireEvent(TransactionNotifier.Action.CREATE, classOf[ObservationEntity], uuid)
+            val expected = CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.Observation, uuid)
+            assertEquals(Option(otherRemote.poll(3000, TimeUnit.MILLISECONDS)), Some(expected))
+            assertEquals(pollRemote(timeoutMs = 500), None)
+        finally other.close()

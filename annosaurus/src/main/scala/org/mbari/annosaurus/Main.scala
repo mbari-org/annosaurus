@@ -16,6 +16,7 @@
 
 package org.mbari.annosaurus
 
+import io.reactivex.rxjava3.core.Observable
 import io.vertx.core.http.HttpServerOptions
 import io.vertx.core.{Vertx, VertxOptions}
 import io.vertx.ext.web.Router
@@ -40,7 +41,12 @@ object Main:
     private val crudPublisher = CrudPublisher.autowire(sink = eventBus) // Publish CRUD events to the event bus
     private val zmq = ZeroMQ.autowire(AppConfig.DefaultZeroMQConfig)
     private val nats = Nats.autowire(AppConfig.DefaultNatsConfig, source = eventBus)
-    private val sse  = SSE.autowire(AppConfig.DefaultSseConfig, source = eventBus)
+    // SSE clients get this instance's changes plus those other instances publish to NATS. Remote messages must never
+    // go onto the eventBus, or they would be published to NATS (and ZeroMQ) again.
+    private val sseSource: Observable[Any] = nats match
+        case Some(n) => Observable.merge[Any](eventBus, n.remote.map(m => m: Any))
+        case None    => eventBus
+    private val sse  = SSE.autowire(AppConfig.DefaultSseConfig, source = sseSource)
     private val log = Loggers(this.getClass)
 
     def main(args: Array[String]): Unit =

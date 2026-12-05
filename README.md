@@ -207,7 +207,7 @@ For complete configuration options, see `annosaurus/src/universal/conf/applicati
 
 ### NATS Messaging
 
-Annosaurus can optionally publish change notifications to a [NATS](https://nats.io) messaging server whenever observations or associations are created, updated, or deleted. This is disabled by default.
+Annosaurus can optionally publish change notifications to a [NATS](https://nats.io) messaging server whenever records are created, updated, or deleted. This is disabled by default.
 
 | Environment Variable | Description | Default |
 |---------------------|-------------|---------|
@@ -225,19 +225,35 @@ messaging.nats {
 }
 ```
 
-Each published message is a compact JSON notification — not the full record. Receivers should query the REST API for the full object using the provided UUID.
+Each published message is a compact JSON notification — not the full record. Receivers should query the REST API for the full object using the provided UUID. There are two kinds of message, which can be told apart by their fields.
+
+A change to a single record has a `uuid`:
 
 ```json
 {
-  "action":   "CREATED",
-  "dataType": "OBSERVATION",
+  "action":   "Created",
+  "dataType": "Observation",
   "uuid":     "018f1a2b-3c4d-7e5f-8a9b-0c1d2e3f4a5b"
 }
 ```
 
-- **action** — one of `CREATED`, `UPDATED`, or `DELETED`
-- **dataType** — one of `OBSERVATION` or `ASSOCIATION`
+- **action** — one of `Created`, `Updated`, or `Deleted`
+- **dataType** — one of `Observation`, `Association`, `ImagedMoment`, `ImageReference`, `AncillaryData`, or `VideoReferenceInfo`
 - **uuid** — the UUID of the affected record
+
+A bulk change (for example, renaming a concept or deleting all annotations for a video) has a `count`, plus whichever of `videoReferenceUuid`, `oldConcept`, `newConcept`, and `uuids` describe its scope. Receivers should reload any data within that scope:
+
+```json
+{
+  "action":     "Updated",
+  "dataType":   "Observation",
+  "count":      12,
+  "oldConcept": "Nanomia",
+  "newConcept": "Nanomia bijuga"
+}
+```
+
+Every message carries an `Annosaurus-Origin` NATS header identifying the annosaurus process that published it. Each instance also subscribes to the topic and forwards messages from *other* instances to its Server-Sent Events clients (`GET /v1/events`). When several annosaurus instances run behind a load balancer, enable NATS on all of them, using the same server and topic, so that every SSE client sees every change. This requires a NATS server with header support (2.2 or later).
 
 ## API Documentation
 

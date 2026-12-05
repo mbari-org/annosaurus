@@ -16,46 +16,43 @@
 
 package org.mbari.annosaurus.etc.nats
 
+import io.circe.parser.decode
 import io.reactivex.rxjava3.core.Observable
-import io.reactivex.rxjava3.disposables.Disposable
 import io.reactivex.rxjava3.schedulers.Schedulers
-import io.reactivex.rxjava3.subjects.Subject
-import org.mbari.annosaurus.messaging.CrudMessage
+import org.mbari.annosaurus.etc.circe.CirceCodecs.given
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, Message}
+
+import java.util.Optional
 
 /**
- * Provides a stream adapter for selecting CRUD messages that should be published
- * to NATS.
+ * Converts between the event bus and the JSON messages carried on the NATS topic.
  *
- * The adapter accepts an observable source, keeps only `CrudMessage` instances,
- * filters the stream to messages for observation and association data types, and
- * schedules subscription work on the RxJava I/O scheduler.
+ * Every [[CrudMessage]] (all data types) and every [[BulkCrudMessage]] is published. Subscribers can tell them apart
+ * by shape: a CrudMessage has a `uuid`, a BulkCrudMessage has a `count`.
  */
 object NatsObservable {
 
     /**
-     * Creates an observable stream of `CrudMessage` instances from the given source,
-     * filtering for messages related to `Observation` and `Association` entities and
-     * scheduling subscription work on the RxJava I/O scheduler.
+     * Selects the messages from the event bus that should be published to NATS, scheduling subscription work on the
+     * RxJava I/O scheduler.
      *
-     * @param source the source observable to adapt
-     * @return an observable stream of filtered `CrudMessage` instances
+     * @param source the source observable to adapt, typically the shared EventBus
+     * @return the CrudMessages and BulkCrudMessages from the source, in order
      */
-    def apply(source: Observable[?]): Observable[CrudMessage] = source
-            .ofType(classOf[CrudMessage])
-            .filter(shouldPublish)
-            .subscribeOn(Schedulers.io())
+    def apply(source: Observable[?]): Observable[Message[?]] = source
+        .mapOptional[Message[?]] {
+            case m: CrudMessage     => Optional.of(m)
+            case m: BulkCrudMessage => Optional.of(m)
+            case _                  => Optional.empty()
+        }
+        .subscribeOn(Schedulers.io())
 
-    
     /**
-     * Determines whether a given `CrudMessage` should be published to NATS.
-     * Only messages related to `Observation` and `Association` entities are published.
+     * Parses a message received from NATS.
      *
-     * @param msg the `CrudMessage` to evaluate
-     * @return `true` if the message should be published, `false` otherwise
+     * @param json the message body
+     * @return the CrudMessage or BulkCrudMessage it contains, or None if it is neither
      */
-    private def shouldPublish(msg: CrudMessage): Boolean =
-        msg.dataType == CrudMessage.DataTypes.Observation.toString || msg.dataType == CrudMessage.DataTypes.Association.toString
-
-
+    def parse(json: String): Option[Message[?]] =
+        decode[CrudMessage](json).toOption.orElse(decode[BulkCrudMessage](json).toOption)
 }
-

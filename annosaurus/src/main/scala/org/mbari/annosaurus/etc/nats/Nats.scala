@@ -16,29 +16,34 @@
 
 package org.mbari.annosaurus.etc.nats
 
-import io.nats.client.{Nats as JNats}
+import io.nats.client.impl.Headers
+import io.nats.client.{Connection, Message as NatsMessage, Nats as JNats}
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.disposables.Disposable
-import io.reactivex.rxjava3.schedulers.Schedulers
-import io.reactivex.rxjava3.subjects.Subject
+import io.reactivex.rxjava3.subjects.{PublishSubject, Subject}
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
-import org.mbari.annosaurus.etc.rxjava.EventBus
-import org.mbari.annosaurus.messaging.CrudMessage
-import org.mbari.annosaurus.repository.jpa.TransactionNotifier
+import org.mbari.annosaurus.messaging.Message
 
 import java.nio.charset.StandardCharsets
+import java.util.UUID
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 import scala.util.Try
 import scala.util.control.NonFatal
 
 /**
- * Publishes CRUD messages from an RxJava subject to a NATS topic.
+ * Publishes CRUD messages from an RxJava subject to a NATS topic, and receives the messages that other annosaurus
+ * instances publish to the same topic.
  *
- * The publisher subscribes to the supplied source and accepts only `CrudMessage`
- * events. Accepted messages are placed on an internal queue and published
+ * Messages from the source are placed on an internal queue and published
  * asynchronously by a daemon worker thread. Each message is serialized to JSON
- * and sent to the configured NATS topic using UTF-8 encoding.
+ * and sent to the configured NATS topic using UTF-8 encoding, with an
+ * [[Nats.OriginHeader]] header that identifies this instance.
+ *
+ * Messages arriving on the topic from other instances are emitted on [[remote]]; this instance's own messages are
+ * skipped. When several instances run behind a load balancer, this lets each one tell its SSE clients about changes
+ * made through any instance. Do not feed `remote` back into the source, or messages would be republished in a loop.
+ * If the NATS server doesn't support headers, own messages can't be recognized, so nothing is received.
  *
  * If publishing fails, the message is requeued and the publisher attempts to
  * reconnect to NATS. Reconnection is retried while the publisher remains open,
@@ -49,15 +54,24 @@ import scala.util.control.NonFatal
  *
  * @param url     the NATS server URL to connect to
  * @param topic   the NATS subject to publish messages to
- * @param source  the reactive source from which `CrudMessage` events are received
+ * @param source  the messages to publish, typically from [[NatsObservable]]
  * @param closeOp an optional operation invoked when the publisher is closed
  */
-class Nats(val url: String, val topic: String, val source: Observable[CrudMessage], closeOp: () => Unit = () => {}) extends AutoCloseable:
+class Nats(val url: String, val topic: String, val source: Observable[Message[?]], closeOp: () => Unit = () => {}) extends AutoCloseable:
 
-    private val log                    = Loggers(getClass)
-    @volatile private var nc           = JNats.connect(url)
-    private val queue                  = new LinkedBlockingQueue[CrudMessage]()
-    private val disposable: Disposable = source.subscribe(m => queue.offer(m))
+    private val log = Loggers(getClass)
+
+    /** Identifies the messages this instance publishes, so it can skip them when they come back from NATS */
+    val instanceId: String = UUID.randomUUID().toString
+
+    private val remoteSubject: Subject[Message[?]] = PublishSubject.create[Message[?]]().toSerialized
+
+    /** Messages published to the topic by other annosaurus instances */
+    val remote: Observable[Message[?]] = remoteSubject
+
+    @volatile private var nc: Connection = connect()
+    private val queue                    = new LinkedBlockingQueue[Message[?]]()
+    private val disposable: Disposable   = source.subscribe(m => queue.offer(m))
 
     @volatile var ok = true
 
@@ -78,9 +92,29 @@ class Nats(val url: String, val topic: String, val source: Observable[CrudMessag
     thread.setDaemon(true)
     thread.start()
 
-    private def publish(msg: CrudMessage): Unit = {
+    /** Connects to NATS and subscribes to the topic. Used for the first connection and after reconnecting. */
+    private def connect(): Connection =
+        val conn = JNats.connect(url)
+        if conn.getServerInfo.isHeadersSupported then
+            val _ = conn.createDispatcher(receive).subscribe(topic) // closed along with the connection
+        else
+            log.atWarn.log(s"NATS server at $url does not support headers; not receiving messages from other instances")
+        conn
+
+    private def receive(msg: NatsMessage): Unit =
+        val origin = Option(msg.getHeaders).flatMap(h => Option(h.getFirst(Nats.OriginHeader)))
+        if !origin.contains(instanceId) then
+            val json = new String(msg.getData, StandardCharsets.UTF_8)
+            NatsObservable.parse(json) match
+                case Some(m) => remoteSubject.onNext(m)
+                case None    => log.atDebug.log(s"Ignoring unrecognized message on NATS topic '$topic': $json")
+
+    private def publish(msg: Message[?]): Unit = {
         try
-            nc.publish(topic, msg.toJson.getBytes(StandardCharsets.UTF_8))
+            val data = msg.toJson.getBytes(StandardCharsets.UTF_8)
+            if nc.getServerInfo.isHeadersSupported then
+                nc.publish(topic, new Headers().put(Nats.OriginHeader, instanceId), data)
+            else nc.publish(topic, data)
         catch
             case NonFatal(e) =>
                 log.atWarn.withCause(e).log("Failed to publish to NATS, requeueing message and reconnecting")
@@ -95,7 +129,7 @@ class Nats(val url: String, val topic: String, val source: Observable[CrudMessag
             Try(nc.close())
             try
                 log.atInfo.log(s"Attempting to reconnect to NATS at $url ...")
-                nc = JNats.connect(url)
+                nc = connect()
                 connected = true
                 log.atInfo.log("Reconnected to NATS successfully")
             catch
@@ -108,11 +142,15 @@ class Nats(val url: String, val topic: String, val source: Observable[CrudMessag
         ok = false
         Try(nc.close())
         disposable.dispose()
+        remoteSubject.onComplete()
         closeOp()
 
 object Nats:
 
     private val log = Loggers(getClass)
+
+    /** NATS message header holding the [[Nats.instanceId]] of the publishing annosaurus instance */
+    val OriginHeader: String = "Annosaurus-Origin"
 
 
     /**
@@ -148,4 +186,4 @@ object Nats:
     def log(opt: Option[Nats]): Unit = opt match
         case None    => log.atInfo.log("NATS is not enabled/configured")
         case Some(p) =>
-            log.atInfo.log(s"NATS is publishing annotations to '${p.url}' using topic '${p.topic}'")
+            log.atInfo.log(s"NATS is publishing and receiving changes at '${p.url}' using topic '${p.topic}' (instance ${p.instanceId})")
