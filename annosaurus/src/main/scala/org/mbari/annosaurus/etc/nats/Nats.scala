@@ -129,14 +129,15 @@ object Nats:
      * @return an optional NATS publisher, or `None` when NATS is not configured, disabled, or initialization fails
      */
     def autowire(opt: Option[NatsConfig], source: Observable[?]): Option[Nats] =
-        val x = try
+        val x: Option[Nats] = try
             for
                 config <- opt
                 if config.enable
             yield {
                 val natsSource = NatsObservable(source)    
                 new Nats(config.url, config.topic, natsSource)
-            } catch
+            } 
+        catch
             case NonFatal(e) =>
                 log.atError.withCause(e).log("Failed to initialize NATS publisher")
                 None

@@ -3,7 +3,7 @@ import Dependencies.*
 onChangedBuildSource := ReloadOnSourceChanges
 
 // ThisBuild / javacOptions ++= Seq("-target", "21", "-source", "21")
-javacOptions ++= Seq("--release", "21")
+javacOptions ++= Seq("--release", "25")
 licenses         := Seq("Apache-2.0" -> uri("http://www.apache.org/licenses/LICENSE-2.0"))
 organization     := "org.mbari"
 organizationName := "Monterey Bay Aquarium Research Institute"

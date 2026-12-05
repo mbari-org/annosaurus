@@ -110,6 +110,6 @@ object ZeroMQ:
         case Some(z) =>
             log.atInfo
                 .log(
-                    s"ZeroMQ is publishing annotations on port ${z.port} using topic '${z.topic}''"
+                    s"ZeroMQ is publishing annotations on port ${z.port} using topic '${z.topic}'"
                 )
 

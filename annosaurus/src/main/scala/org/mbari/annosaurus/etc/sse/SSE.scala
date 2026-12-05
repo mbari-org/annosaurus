@@ -87,7 +87,7 @@ object SSE:
         val x =
             try
                 for
-                    config <- opt
+                    config <- opt 
                     if config.enable
                 yield
                     val sseSource = SseObservable(source)
