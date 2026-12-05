@@ -21,6 +21,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UuidGenerator;
 import org.hibernate.type.SqlTypes;
 import org.mbari.annosaurus.repository.jpa.TransactionLogger;
+import org.mbari.annosaurus.repository.jpa.TransactionNotifier;
 import org.mbari.annosaurus.repository.jpa.UUIDConverter;
 
 import java.sql.Timestamp;
@@ -42,7 +43,7 @@ import java.util.UUID;
                 )
         }
 )
-@EntityListeners({TransactionLogger.class})
+@EntityListeners({TransactionLogger.class, TransactionNotifier.class})
 @NamedNativeQueries(
         {
                 @NamedNativeQuery(

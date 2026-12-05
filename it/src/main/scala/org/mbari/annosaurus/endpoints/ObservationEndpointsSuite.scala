@@ -32,6 +32,8 @@ import org.mbari.annosaurus.etc.circe.CirceCodecs.{*, given}
 import org.mbari.annosaurus.etc.jwt.JwtService
 import org.mbari.annosaurus.etc.sdk.Futures.join
 import org.mbari.annosaurus.etc.sdk.Reflect
+import io.reactivex.rxjava3.subjects.PublishSubject
+import org.mbari.annosaurus.messaging.BulkCrudMessage
 import org.mbari.annosaurus.repository.jdbc.JdbcRepository
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import sttp.client3.*
@@ -528,4 +530,97 @@ trait ObservationEndpointsSuite extends EndpointsSuite:
             assertEquals(obtained.activity, update.activity)
             assertEquals(obtained.group, update.group)
 
+    }
+
+    test("renameConcept publishes a BulkCrudMessage after the rename commits") {
+        val seed    = TestUtils.build(2, 1, 0, 1)
+        val concept = s"concept-${seed.head.getVideoReferenceUuid}"
+        for
+            im  <- seed
+            obs <- im.getObservations.asScala
+        do obs.setConcept(concept)
+        ImagedMomentController(daoFactory).create(seed).join
+        val expectedCount = seed.flatMap(_.getObservations.asScala).size
+
+        val bus        = PublishSubject.create[Any]()
+        val observer   = bus.ofType(classOf[BulkCrudMessage]).test()
+        val busEndpts  = new ObservationEndpoints(ObservationController(daoFactory, bus), jdbcRepository)
+        val newConcept = s"new-concept-${seed.head.getVideoReferenceUuid}"
+        val jwt        = jwtService.authorize("foo").orNull
+        val response   = basicRequest
+            .put(uri"http://test.com/v1/observations/concept/rename?old=$concept&new=$newConcept")
+            .auth
+            .bearer(jwt)
+            .body(RenameConcept(newConcept, concept).stringify)
+            .contentType("application/json")
+            .send(newBackendStub(busEndpts.renameConceptImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        assertEquals(
+            observer.values().asScala.toList,
+            List(BulkCrudMessage.conceptRenamed(concept, newConcept, expectedCount))
+        )
+    }
+
+    test("renameConcept does not publish when no observations match") {
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val busEndpts = new ObservationEndpoints(ObservationController(daoFactory, bus), jdbcRepository)
+        val missing   = s"missing-${UUID.randomUUID()}"
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/observations/concept/rename")
+            .auth
+            .bearer(jwt)
+            .body(RenameConcept(s"$missing-new", missing).stringify)
+            .contentType("application/json")
+            .send(newBackendStub(busEndpts.renameConceptImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        observer.assertNoValues()
+    }
+
+    test("updateManyObservations publishes a BulkCrudMessage with the observation uuids") {
+        val im               = TestUtils.create(3, 2)
+        val observationUuids = im.flatMap(_.getObservations.asScala.map(_.getUuid)).toSeq
+        val update           = ObservationsUpdate(observationUuids, concept = Some("bulk-concept"))
+
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.ofType(classOf[BulkCrudMessage]).test()
+        val repo      = new JdbcRepository(daoFactory.entityManagerFactory, bus)
+        val busEndpts = new ObservationEndpoints(controller, repo)
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/observations/bulk")
+            .auth
+            .bearer(jwt)
+            .contentType("application/json")
+            .body(update.stringify)
+            .send(newBackendStub(busEndpts.updateManyObservationsImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        assertEquals(
+            observer.values().asScala.toList,
+            List(BulkCrudMessage.observationsUpdated(observationUuids, observationUuids.size))
+        )
+    }
+
+    test("updateManyObservations does not publish when no fields are updated") {
+        val im        = TestUtils.create(1, 2)
+        val update    = ObservationsUpdate(im.flatMap(_.getObservations.asScala.map(_.getUuid)).toSeq)
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val repo      = new JdbcRepository(daoFactory.entityManagerFactory, bus)
+        val busEndpts = new ObservationEndpoints(controller, repo)
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .put(uri"http://test.com/v1/observations/bulk")
+            .auth
+            .bearer(jwt)
+            .contentType("application/json")
+            .body(update.stringify)
+            .send(newBackendStub(busEndpts.updateManyObservationsImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        observer.assertNoValues()
     }

@@ -2,16 +2,16 @@ import sbt.*
 object Dependencies {
 
     lazy val auth0                   = "com.auth0"                      % "java-jwt"                   % "4.6.2"
-    val circeVersion                 = "0.14.15"
+    val circeVersion                 = "0.14.17"
     lazy val circeCore               = "io.circe"                      %% "circe-core"                 % circeVersion
     lazy val circeGeneric            = "io.circe"                      %% "circe-generic"              % circeVersion
     lazy val circeParser             = "io.circe"                      %% "circe-parser"               % circeVersion
     lazy val commonsCodec            = "commons-codec"                  % "commons-codec"              % "1.23.0"
-    val flywayVersion                = "12.1.1"
+    val flywayVersion                = "13.13.0"
     lazy val flywayCore              = "org.flywaydb"                   % "flyway-core"                % flywayVersion
     lazy val flywaySqlserver         = "org.flywaydb"                   % "flyway-sqlserver"           % flywayVersion
     lazy val flywayPostgres          = "org.flywaydb"                   % "flyway-database-postgresql" % flywayVersion
-    val hibernateVersion             = "7.4.14.Final" // See https://github.com/mbari-org/annosaurus/issues/47
+    val hibernateVersion             = "7.4.17.Final" // See https://github.com/mbari-org/annosaurus/issues/47
     lazy val hibernateCore           = "org.hibernate.orm"              % "hibernate-core"             % hibernateVersion
     lazy val hibernateEnvers         = "org.hibernate.orm"              % "hibernate-envers"           % hibernateVersion
     lazy val hibernateHikari         = "org.hibernate.orm"              % "hibernate-hikaricp"         % hibernateVersion
@@ -20,12 +20,12 @@ object Dependencies {
     lazy val javaxServlet            = "javax.servlet"                  % "javax.servlet-api"          % "4.0.1"
     lazy val javaxTransaction        = "javax.transaction"              % "jta"                        % "1.1"
     lazy val junit                   = "junit"                          % "junit"                      % "4.13.2"
-    lazy val jnats                   = "io.nats"                        % "jnats"                      % "2.26.4"
-    lazy val logbackClassic          = "ch.qos.logback"                 % "logback-classic"            % "1.6.6"
-    lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.1.jre11"
+    lazy val jnats                   = "io.nats"                        % "jnats"                      % "2.27.0"
+    lazy val logbackClassic          = "ch.qos.logback"                 % "logback-classic"            % "1.6.8"
+    lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.3.jre11"
     lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.6"
     lazy val oracle                  = "com.oracle.ojdbc"               % "ojdbc8"                     % "19.3.0.0"
-    lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.14"
+    lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.15"
     lazy val rxJava3                 = "io.reactivex.rxjava3"           % "rxjava"                     % "3.1.12"
     lazy val scommons                = "org.mbari.commons"             %% "scommons"                   % "0.0.8"
     val slf4jVersion                 = "2.0.20"
@@ -33,7 +33,7 @@ object Dependencies {
     lazy val slf4jJul                = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jLog4j              = "org.slf4j"                      % "log4j-over-slf4j"           % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion
-    private val tapirVersion         = "1.14.1"
+    private val tapirVersion         = "1.14.2"
     lazy val tapirCirce              = "com.softwaremill.sttp.tapir"   %% "tapir-json-circe"           % tapirVersion
     lazy val tapirHelidon            = "com.softwaremill.sttp.tapir"   %% "tapir-nima-server"          % tapirVersion
     lazy val tapirPrometheus         = "com.softwaremill.sttp.tapir"   %% "tapir-prometheus-metrics"   % tapirVersion
@@ -46,7 +46,7 @@ object Dependencies {
     lazy val testcontainersSqlserver = "org.testcontainers"             % "testcontainers-mssqlserver" % testcontainersVersion
     lazy val testcontainersOracle    = "org.testcontainers"             % "testcontainers-oracle-xe"   % testcontainersVersion
     lazy val testcontainersPostgres  = "org.testcontainers"             % "testcontainers-postgresql"  % testcontainersVersion
-    lazy val typesafeConfig          = "com.typesafe"                   % "config"                     % "1.4.9"
+    lazy val typesafeConfig          = "com.typesafe"                   % "config"                     % "1.4.10"
     lazy val vcr4jCore               = "org.mbari.vcr4j"                % "vcr4j-core"                 % "5.4.2"
     lazy val zeromq                  = "org.zeromq"                     % "jeromq"                     % "0.6.0"
 }

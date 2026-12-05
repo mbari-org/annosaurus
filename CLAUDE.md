@@ -50,7 +50,7 @@ sbt itSqlserver/test
 sbt "itPostgres/testOnly org.mbari.annosaurus.endpoints.PostgresAnnotationEndpointsSuite"
 
 # Run all integration tests (both databases)
-sbt it/test itPostgres/test itSqlserver/test
+sbt itPostgres/test itSqlserver/test
 ```
 
 ### Running Locally
@@ -244,7 +244,7 @@ sbt "itPostgres/testOnly org.mbari.annosaurus.endpoints.PostgresQueryEndpointsSu
 sbt "itSqlserver/testOnly org.mbari.annosaurus.endpoints.SqlServerAnnotationEndpointsSuite"
 
 # Test a specific DAO
-sbt "it/testOnly org.mbari.annosaurus.repository.jpa.ObservationDAOSuite"
+sbt "itPostgres/testOnly org.mbari.annosaurus.repository.jpa.PostgresObservationDAOSuite"
 ```
 
 ## Development Workflow

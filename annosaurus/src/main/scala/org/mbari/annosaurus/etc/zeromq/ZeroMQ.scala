@@ -33,14 +33,13 @@ import scala.util.control.NonFatal
  *   Brian Schlining
  * @since 2020-01-30T15:47:00
  */
-class ZeroMQPublisher(val topic: String, val port: Int, val subject: Subject[?]):
+class ZeroMQ(val topic: String, val port: Int, val subject: Subject[?]):
 
     private val context                = new ZContext()
     private val queue                  = new LinkedBlockingQueue[Message[?]]()
     private val disposable: Disposable = subject
         .ofType(classOf[Message[?]])
         .subscribeOn(Schedulers.io())
-        .distinct()
         .subscribe(m => queue.offer(m))
     private val log                    = Loggers(getClass)
 
@@ -74,7 +73,7 @@ class ZeroMQPublisher(val topic: String, val port: Int, val subject: Subject[?])
         disposable.dispose()
         ok = false
 
-object ZeroMQPublisher:
+object ZeroMQ:
 
     private val log = Loggers(getClass)
 
@@ -89,12 +88,12 @@ object ZeroMQPublisher:
     def autowire(
         opt: Option[ZeroMQConfig],
         subject: Subject[Any] = EventBus.RxSubject
-    ): Option[ZeroMQPublisher] =
+    ): Option[ZeroMQ] =
         val x = try
             for
                 conf <- opt
                 if conf.enable
-            yield new ZeroMQPublisher(conf.topic, conf.port, subject)
+            yield new ZeroMQ(conf.topic, conf.port, subject)
         catch
             case NonFatal(e) =>
                 log.atError.withCause(e).log("Failed to initialize ZeroMQ publisher")
@@ -106,10 +105,11 @@ object ZeroMQPublisher:
      * Logs info about the ZMQ configuration
      * @param opt
      */
-    def log(opt: Option[ZeroMQPublisher]): Unit = opt match
+    def log(opt: Option[ZeroMQ]): Unit = opt match
         case None    => log.atInfo.log("ZeroMQ is not enabled/configured")
         case Some(z) =>
             log.atInfo
                 .log(
-                    s"ZeroMQ is publishing annotations on port ${z.port} using topic '${z.topic}''"
+                    s"ZeroMQ is publishing annotations on port ${z.port} using topic '${z.topic}'"
                 )
+

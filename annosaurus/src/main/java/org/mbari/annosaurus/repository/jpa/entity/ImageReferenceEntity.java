@@ -24,6 +24,7 @@ import java.util.UUID;
 import java.util.Objects;
 import org.hibernate.annotations.UuidGenerator;
 import org.mbari.annosaurus.repository.jpa.TransactionLogger;
+import org.mbari.annosaurus.repository.jpa.TransactionNotifier;
 import org.mbari.annosaurus.repository.jpa.URLConverter;
 
 @Entity(name = "ImageReference")
@@ -43,7 +44,7 @@ import org.mbari.annosaurus.repository.jpa.URLConverter;
                 )
         }
 )
-@EntityListeners({TransactionLogger.class})
+@EntityListeners({TransactionLogger.class, TransactionNotifier.class})
 @NamedQueries(
         {
                 @NamedQuery(

@@ -31,3 +31,6 @@ target/
 .bsp/
 project/metals.sbt
 project/project/
+
+# AI
+.serena/

@@ -33,6 +33,8 @@ import org.mbari.annosaurus.domain.{
 import org.mbari.annosaurus.etc.circe.CirceCodecs.{*, given}
 import org.mbari.annosaurus.etc.jwt.JwtService
 import org.mbari.annosaurus.etc.sdk.Futures.*
+import io.reactivex.rxjava3.subjects.PublishSubject
+import org.mbari.annosaurus.messaging.BulkCrudMessage
 import org.mbari.annosaurus.repository.jdbc.JdbcRepository
 import org.mbari.annosaurus.repository.jpa.JPADAOFactory
 import sttp.client3.*
@@ -163,8 +165,8 @@ trait FastAnnotationEndpointsSuite extends EndpointsSuite:
         assertEquals(gr.maxLatitude, maxLat)
         assertEquals(gr.minLongitude, minLon)
         assertEquals(gr.maxLongitude, maxLon)
-        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001)
-        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001)
+        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001F)
+        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001F)
 
     }
 
@@ -203,8 +205,8 @@ trait FastAnnotationEndpointsSuite extends EndpointsSuite:
         assertEquals(gr.maxLatitude, maxLat)
         assertEquals(gr.minLongitude, minLon)
         assertEquals(gr.maxLongitude, maxLon)
-        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001)
-        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001)
+        assertEqualsFloat(gr.minDepthMeters.floatValue(), minDepth, 0.00001F)
+        assertEqualsFloat(gr.maxDepthMeters.floatValue(), maxDepth, 0.0001F)
 
     }
 
@@ -501,4 +503,37 @@ trait FastAnnotationEndpointsSuite extends EndpointsSuite:
                 assertEquals(obtained, expected)
         )
 
+    }
+
+    test("deleteAnnotationsByVideoReferenceUuid publishes a BulkCrudMessage after the delete commits") {
+        val xs        = TestUtils.create(3, 2, 1)
+        val videoUuid = xs.head.getVideoReferenceUuid
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.ofType(classOf[BulkCrudMessage]).test()
+        val busEndpts = new FastAnnotationEndpoints(new JdbcRepository(daoFactory.entityManagerFactory, bus))
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .delete(uri"http://test.com/v1/fast/videoreference/$videoUuid")
+            .header("Authorization", s"Bearer $jwt")
+            .send(newBackendStub(busEndpts.deleteAnnotationsByVideoReferenceUuidImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        assertEquals(
+            observer.values().asScala.toList,
+            List(BulkCrudMessage.videoReferenceDeleted(videoUuid, xs.size))
+        )
+    }
+
+    test("deleteAnnotationsByVideoReferenceUuid does not publish when the video has no annotations") {
+        val bus       = PublishSubject.create[Any]()
+        val observer  = bus.test()
+        val busEndpts = new FastAnnotationEndpoints(new JdbcRepository(daoFactory.entityManagerFactory, bus))
+        val jwt       = jwtService.authorize("foo").orNull
+        val response  = basicRequest
+            .delete(uri"http://test.com/v1/fast/videoreference/${UUID.randomUUID()}")
+            .header("Authorization", s"Bearer $jwt")
+            .send(newBackendStub(busEndpts.deleteAnnotationsByVideoReferenceUuidImpl))
+            .join
+        assertEquals(response.code, StatusCode.Ok)
+        observer.assertNoValues()
     }
