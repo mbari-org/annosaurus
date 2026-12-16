@@ -25,7 +25,8 @@ import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.sse.SseObservable.ServerSentEvent
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger, AtomicReference}
 import scala.util.control.NonFatal
 
 /**
@@ -35,7 +36,7 @@ import scala.util.control.NonFatal
  * @param source The events to send, already formatted for the wire, including keep-alive pings. Normally
  *   [[SseBroadcaster.events]], which is built from CrudMessages with [[SseObservable]].
  */
-class SSE(source: Observable[ServerSentEvent]) extends Handler[RoutingContext]:
+class SSE(source: Observable[ServerSentEvent], maxPending: Int = SSE.MaxPending) extends Handler[RoutingContext]:
 
     private val log = Loggers(getClass)
 
@@ -60,23 +61,49 @@ class SSE(source: Observable[ServerSentEvent]) extends Handler[RoutingContext]:
         // Set once the subscription exists, below
         val disposable = new AtomicReference[Disposable]()
 
-        def cleanup(): Unit =
-            if closed.compareAndSet(false, true) then Option(disposable.get()).foreach(_.dispose())
+        // Events waiting for this client's event loop. At most one drain task is scheduled at a time, and no more than
+        // maxPending events wait, so a busy or blocked loop can't build up an unbounded backlog of tasks.
+        val pending   = new ConcurrentLinkedQueue[String]()
+        val count     = new AtomicInteger(0)
+        val scheduled = new AtomicBoolean(false)
 
-        // Writes must happen on the request's Vert.x context; messages arrive on database threads
-        def send(text: String): Unit =
-            context.runOnContext(_ =>
+        /** Releases the subscription. Runs once; returns true for the call that did it. */
+        def cleanup(): Boolean =
+            val first = closed.compareAndSet(false, true)
+            if first then
+                Option(disposable.get()).foreach(_.dispose())
+                pending.clear()
+            first
+
+        // Skipping events would leave the client silently stale. Closing the connection makes it reconnect, and the
+        // new stream's sync tells it to refresh everything. Release the subscription here rather than waiting for the
+        // end handler: Vert.x may not report the close while the client still isn't reading.
+        def drop(reason: String): Unit =
+            if cleanup() then
+                log.atDebug.log(s"SSE client is not keeping up ($reason); closing its connection so it reconnects")
+                context.runOnContext(_ =>
+                    val _ = ctx.request().connection().close()
+                )
+
+        // Writes must happen on the request's Vert.x context, so this only drains the pending events
+        def drain(): Unit =
+            // Cleared before polling, so an event queued from now on schedules another drain rather than being missed
+            scheduled.set(false)
+            var text = pending.poll()
+            while text != null do
+                count.decrementAndGet()
                 if !closed.get() && !response.ended() && !response.closed() then
-                    if response.writeQueueFull() then
-                        // Skipping the event would leave the client silently stale. Closing the connection makes it
-                        // reconnect, and the new stream's sync tells it to refresh everything. Release the
-                        // subscription here rather than waiting for the end handler: Vert.x may not report the close
-                        // while the client still isn't reading.
-                        log.atDebug.log("SSE client is not keeping up; closing its connection so it reconnects")
-                        cleanup()
-                        val _ = ctx.request().connection().close()
+                    if response.writeQueueFull() then drop("its write queue is full")
                     else response.write(text)
-            )
+                text = pending.poll()
+
+        // Called on the broadcaster thread. The overflow check comes before anything is scheduled.
+        def send(text: String): Unit =
+            if !closed.get() then
+                if count.incrementAndGet() > maxPending then drop(s"more than $maxPending events are waiting")
+                else
+                    pending.offer(text)
+                    if scheduled.compareAndSet(false, true) then context.runOnContext(_ => drain())
 
         // Subscribe before sending sync. A client refreshes on sync, so any change committed after the sync must reach
         // it as an event. Subscribing first guarantees that. (On HTTP/1.1 Vert.x doesn't flush until this handler
@@ -86,7 +113,7 @@ class SSE(source: Observable[ServerSentEvent]) extends Handler[RoutingContext]:
 
         // addEndHandler (not response.closeHandler) so handlers registered by earlier routes, such as the request
         // logger in Main, are kept. It fires when the response ends or the connection closes.
-        ctx.addEndHandler(_ => cleanup())
+        ctx.addEndHandler(_ => { val _ = cleanup() })
 
 
 object SSE:
@@ -95,6 +122,9 @@ object SSE:
 
     /** Tells EventSource to wait 3 seconds before reconnecting after the connection drops */
     val RetryFrame: String = "retry: 3000\n\n"
+
+    /** The most events that may wait for one client's event loop before the client is dropped */
+    val MaxPending: Int = 1000
 
     /**
      * Sent once per connection, after the client is subscribed: anything may have changed, so refresh everything.

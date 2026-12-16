@@ -18,7 +18,7 @@ package org.mbari.annosaurus.etc.sse
 
 import io.reactivex.rxjava3.subjects.{PublishSubject, Subject}
 import io.vertx.core.http.{HttpClient, HttpClientResponse, HttpMethod}
-import io.vertx.core.{Future as VFuture, Vertx}
+import io.vertx.core.{Future as VFuture, Vertx, VertxOptions}
 import io.vertx.ext.web.Router
 import org.mbari.annosaurus.AppConfig
 import org.mbari.annosaurus.messaging.CrudMessage.{Actions, DataTypes}
@@ -27,8 +27,8 @@ import org.mbari.annosaurus.repository.jpa.TransactionNotifier
 import org.mbari.annosaurus.repository.jpa.entity.ObservationEntity
 
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{CountDownLatch, TimeUnit}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 /**
  * Runs the SSE handler in a real Vert.x HTTP server and reads the stream with a Vert.x HTTP client.
@@ -60,7 +60,12 @@ class SSESuite extends munit.FunSuite:
       * production. `subscriptions` counts the open SSE connections' subscriptions to the broadcaster. */
     final class Server(val subject: Subject[Any], val port: Int, val subscriptions: AtomicInteger)
 
-    private def withServer[T](keepAliveMillis: Long = NoPingMillis, subject: Subject[Any] = PublishSubject.create[Any]().toSerialized)(
+    private def withServer[T](
+        keepAliveMillis: Long = NoPingMillis,
+        subject: Subject[Any] = PublishSubject.create[Any]().toSerialized,
+        maxPending: Int = SSE.MaxPending,
+        serverVertx: Vertx = vertx
+    )(
         body: Server => T
     ): T =
         val subs        = new AtomicInteger(0)
@@ -68,17 +73,18 @@ class SSESuite extends munit.FunSuite:
         val source      = broadcaster.events
             .doOnSubscribe(_ => subs.incrementAndGet())
             .doOnDispose(() => subs.decrementAndGet())
-        val router      = Router.router(vertx)
-        router.get("/events").handler(SSE(source))
-        val http        = await(vertx.createHttpServer().requestHandler(router).listen(0))
+        val router      = Router.router(serverVertx)
+        router.get("/events").handler(SSE(source, maxPending))
+        val http        = await(serverVertx.createHttpServer().requestHandler(router).listen(0))
         try body(Server(subject, http.actualPort(), subs))
         finally
             await(http.close())
             broadcaster.close()
 
     /** A connected client. `text` accumulates everything the server has sent. */
-    final class Client(val response: HttpClientResponse, buffer: StringBuffer):
+    final class Client(val response: HttpClientResponse, buffer: StringBuffer, closedFlag: AtomicBoolean):
         def text: String       = buffer.toString
+        def closed: Boolean    = closedFlag.get()
         def disconnect(): Unit = await(response.request().connection().close())
 
         def awaitText(expected: String): Unit =
@@ -88,6 +94,7 @@ class SSESuite extends munit.FunSuite:
     private def connect(server: Server): Client =
         val before   = server.subscriptions.get()
         val buffer   = new StringBuffer()
+        val closed   = new AtomicBoolean(false)
         // The body handler is set on the event loop as soon as the response arrives so no chunk is missed
         val response = await(
             client
@@ -96,11 +103,12 @@ class SSESuite extends munit.FunSuite:
                     req.send()
                         .map { resp =>
                             resp.handler(b => buffer.append(b.toString))
+                            resp.request().connection().closeHandler(_ => closed.set(true))
                             resp
                         }
                 )
         )
-        val c = Client(response, buffer)
+        val c = Client(response, buffer, closed)
         eventually(s"Stream did not open with '$Preamble': ${c.text}")(c.text.startsWith(Preamble))
         eventually("SSE handler never subscribed to the source")(server.subscriptions.get() == before + 1)
         c
@@ -317,6 +325,31 @@ class SSESuite extends munit.FunSuite:
                 reading.disconnect()
             finally stalled.socket.close()
         }
+
+    test("drops a client whose event loop can't keep up, without queuing a task per event"):
+        // Writes are handed to the client's event loop. If that loop is busy, events must not pile up there without
+        // limit: once more than maxPending are waiting, the client is released straight away, on the publishing side.
+        val busyVertx = Vertx.vertx(new VertxOptions().setEventLoopPoolSize(1))
+        try
+            withServer(maxPending = 10, serverVertx = busyVertx) { server =>
+                val c       = connect(server)
+                val blocked = new CountDownLatch(1)
+                val release = new CountDownLatch(1)
+                // The server has one event loop, so this blocks every write to the client
+                busyVertx.runOnContext(_ =>
+                    blocked.countDown()
+                    release.await(TimeoutMillis, TimeUnit.MILLISECONDS)
+                )
+                try
+                    assert(blocked.await(TimeoutMillis, TimeUnit.MILLISECONDS), "The event loop was never blocked")
+                    (0 until 50).foreach(_ => server.subject.onNext(newMessage()))
+                    eventually("The client was not released while its event loop was blocked")(
+                        server.subscriptions.get() == 0
+                    )
+                finally release.countDown()
+                eventually("The server did not close the dropped client's connection")(c.closed)
+            }
+        finally await(busyVertx.close())
 
     test("streams CRUD events from TransactionNotifier messages end to end"):
         val notifications = PublishSubject.create[Any]().toSerialized
