@@ -17,13 +17,13 @@
 package org.mbari.annosaurus.etc.nats
 
 import io.nats.client.impl.Headers
-import io.nats.client.{Connection, Message as NatsMessage, Nats as JNats}
+import io.nats.client.{Connection, ConnectionListener, Message as NatsMessage, Nats as JNats, Options}
 import io.reactivex.rxjava3.core.Observable
 import io.reactivex.rxjava3.disposables.Disposable
 import io.reactivex.rxjava3.subjects.{PublishSubject, Subject}
 import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
-import org.mbari.annosaurus.messaging.Message
+import org.mbari.annosaurus.messaging.{Message, ReloadAllMessage}
 
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -44,6 +44,11 @@ import scala.util.control.NonFatal
  * skipped. When several instances run behind a load balancer, this lets each one tell its SSE clients about changes
  * made through any instance. Do not feed `remote` back into the source, or messages would be republished in a loop.
  * If the NATS server doesn't support headers, own messages can't be recognized, so nothing is received.
+ *
+ * Messages published by other instances while this one is disconnected are lost. So each time the connection is
+ * re-established and the topic subscription restored, a [[ReloadAllMessage]] is emitted on [[remote]], telling SSE
+ * clients to reload everything. That covers jnats' own automatic reconnects and the reconnects this class makes after
+ * a failed publish. It isn't emitted for the first connection, when nothing is subscribed to [[remote]] yet.
  *
  * If publishing fails, the message is requeued and the publisher attempts to
  * reconnect to NATS. Reconnection is retried while the publisher remains open,
@@ -94,12 +99,33 @@ class Nats(val url: String, val topic: String, val source: Observable[Message[?]
 
     /** Connects to NATS and subscribes to the topic. Used for the first connection and after reconnecting. */
     private def connect(): Connection =
-        val conn = JNats.connect(url)
+        val options = new Options.Builder()
+            .server(url)
+            .connectionListener(onConnectionEvent)
+            .build()
+        val conn    = JNats.connect(options)
         if conn.getServerInfo.isHeadersSupported then
             val _ = conn.createDispatcher(receive).subscribe(topic) // closed along with the connection
         else
             log.atWarn.log(s"NATS server at $url does not support headers; not receiving messages from other instances")
         conn
+
+    /**
+     * jnats reconnects on its own and restores subscriptions. Once they're restored, anything published while we were
+     * disconnected is lost, so tell SSE clients to reload. Waiting for RESUBSCRIBED rather than RECONNECTED means a
+     * change published after the reload is received as a message.
+     */
+    private def onConnectionEvent(conn: Connection, event: ConnectionListener.Events): Unit =
+        if event == ConnectionListener.Events.RESUBSCRIBED then
+            log.atInfo.log(s"Resubscribed to NATS at $url; telling SSE clients to reload since changes may have been missed")
+            emitReloadAll(conn)
+
+    /** Only when receiving: without header support this instance doesn't subscribe, so it misses nothing */
+    private def emitReloadAll(conn: Connection): Unit =
+        if conn.getServerInfo.isHeadersSupported then remoteSubject.onNext(ReloadAllMessage)
+
+    /** Forces jnats to drop and re-establish the connection. For tests. */
+    private[nats] def forceReconnect(): Unit = nc.forceReconnect()
 
     private def receive(msg: NatsMessage): Unit =
         val origin = Option(msg.getHeaders).flatMap(h => Option(h.getFirst(Nats.OriginHeader)))
@@ -132,6 +158,8 @@ class Nats(val url: String, val topic: String, val source: Observable[Message[?]
                 nc = connect()
                 connected = true
                 log.atInfo.log("Reconnected to NATS successfully")
+                // A new connection, so jnats won't report RESUBSCRIBED: changes made meanwhile may have been missed
+                emitReloadAll(nc)
             catch
                 case NonFatal(e) =>
                     log.atWarn.withCause(e).log(s"Reconnect failed, retrying in ${delay}ms")

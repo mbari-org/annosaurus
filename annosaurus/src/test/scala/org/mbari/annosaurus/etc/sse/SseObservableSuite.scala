@@ -19,7 +19,7 @@ package org.mbari.annosaurus.etc.sse
 import io.reactivex.rxjava3.subjects.PublishSubject
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
 import org.mbari.annosaurus.etc.sse.SseObservable.ServerSentEvent
-import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage}
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, ReloadAllMessage}
 import org.mbari.annosaurus.messaging.CrudMessage.{Actions, DataTypes}
 
 import java.util.UUID
@@ -88,3 +88,6 @@ class SseObservableSuite extends munit.FunSuite:
         val d      = BulkCrudMessage.videoReferenceDeleted(UUID.randomUUID(), 7)
         val names  = eventsFor(a, b, c, d).map(_.linesIterator.next())
         assertEquals(names, List("event: created", "event: reload", "event: deleted", "event: reload"))
+
+    test("formats a ReloadAllMessage as a reload event with empty data"):
+        assertEquals(eventsFor(ReloadAllMessage), List("event: reload\ndata: {}\n\n"))

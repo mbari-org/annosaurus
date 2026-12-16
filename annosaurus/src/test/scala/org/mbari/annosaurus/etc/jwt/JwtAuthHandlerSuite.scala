@@ -56,7 +56,7 @@ class JwtAuthHandlerSuite extends munit.FunSuite:
         val subs   = new AtomicInteger(0)
         val source = SseObservable(PublishSubject.create[Any]()).doOnSubscribe(_ => subs.incrementAndGet())
         val router = Router.router(vertx)
-        router.get("/events").handler(JwtAuthHandler(jwtService, allowQueryToken)).handler(SSE(source, 600000L))
+        router.get("/events").handler(JwtAuthHandler(jwtService, allowQueryToken)).handler(SSE(source))
         val http   = await(vertx.createHttpServer().requestHandler(router).listen(0))
         try
             val options = new RequestOptions()
@@ -110,7 +110,7 @@ class JwtAuthHandlerSuite extends munit.FunSuite:
         val jwt    = jwtService.authorize("foo").get
         val result = request(Some(s"Bearer $jwt"))
         assertEquals(result.status, 200)
-        assertEquals(result.firstChunk, ": connected\n\n")
+        assert(result.firstChunk.startsWith("retry: 3000\n\n"), result.firstChunk)
         assertEquals(result.subscriptions, 1)
 
     test("a missing Authorization header is rejected"):
@@ -179,7 +179,7 @@ class JwtAuthHandlerSuite extends munit.FunSuite:
         val jwt    = jwtService.authorize("foo").get
         val result = request(None, s"/events?token=$jwt", allowQueryToken = true)
         assertEquals(result.status, 200)
-        assertEquals(result.firstChunk, ": connected\n\n")
+        assert(result.firstChunk.startsWith("retry: 3000\n\n"), result.firstChunk)
         assertEquals(result.subscriptions, 1)
 
     test("a query token is ignored unless allowed"):
