@@ -16,4 +16,18 @@
 
 package org.mbari.annosaurus.etc.sse
 
+/**
+ * @param enable
+ *   true if the SSE endpoint should be registered
+ * @param keepAliveMillis
+ *   how often a `: ping` comment is sent, so proxies don't close idle connections
+ */
 final case class SseConfig(enable: Boolean, keepAliveMillis: Long)
+
+object SseConfig:
+
+    def from(config: com.typesafe.config.Config): SseConfig =
+        SseConfig(
+            enable = config.getBoolean("messaging.sse.enable"),
+            keepAliveMillis = config.getDuration("messaging.sse.keepalive").toMillis
+        )

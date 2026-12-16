@@ -22,7 +22,7 @@ import io.vertx.core.{Future as VFuture, Vertx}
 import io.vertx.ext.web.Router
 import org.mbari.annosaurus.AppConfig
 import org.mbari.annosaurus.messaging.CrudMessage.{Actions, DataTypes}
-import org.mbari.annosaurus.messaging.{CrudMessage, CrudPublisher}
+import org.mbari.annosaurus.messaging.{CrudMessage, CrudPublisher, ReloadAllMessage}
 import org.mbari.annosaurus.repository.jpa.TransactionNotifier
 import org.mbari.annosaurus.repository.jpa.entity.ObservationEntity
 
@@ -56,22 +56,25 @@ class SSESuite extends munit.FunSuite:
         while !cond && System.currentTimeMillis() < deadline do Thread.sleep(10)
         assert(cond, clue)
 
-    /** A running server with the SSE handler at /events, fed by `subject`. `subscriptions` counts the open SSE
-      * subscriptions to the source. */
+    /** A running server with the SSE handler at /events, fed by `subject` through an [[SseBroadcaster]], as in
+      * production. `subscriptions` counts the open SSE connections' subscriptions to the broadcaster. */
     final class Server(val subject: Subject[Any], val port: Int, val subscriptions: AtomicInteger)
 
     private def withServer[T](keepAliveMillis: Long = NoPingMillis, subject: Subject[Any] = PublishSubject.create[Any]().toSerialized)(
         body: Server => T
     ): T =
-        val subs   = new AtomicInteger(0)
-        val source = SseObservable(subject)
+        val subs        = new AtomicInteger(0)
+        val broadcaster = SseBroadcaster(SseObservable(subject), keepAliveMillis)
+        val source      = broadcaster.events
             .doOnSubscribe(_ => subs.incrementAndGet())
             .doOnDispose(() => subs.decrementAndGet())
-        val router = Router.router(vertx)
-        router.get("/events").handler(SSE(source, keepAliveMillis))
-        val http   = await(vertx.createHttpServer().requestHandler(router).listen(0))
+        val router      = Router.router(vertx)
+        router.get("/events").handler(SSE(source))
+        val http        = await(vertx.createHttpServer().requestHandler(router).listen(0))
         try body(Server(subject, http.actualPort(), subs))
-        finally await(http.close())
+        finally
+            await(http.close())
+            broadcaster.close()
 
     /** A connected client. `text` accumulates everything the server has sent. */
     final class Client(val response: HttpClientResponse, buffer: StringBuffer):
@@ -151,6 +154,14 @@ class SSESuite extends munit.FunSuite:
             c.disconnect()
         }
 
+    test("streams a ReloadAllMessage as a reload event with empty data"):
+        withServer() { server =>
+            val c = connect(server)
+            server.subject.onNext(ReloadAllMessage)
+            c.awaitText(Preamble + "event: reload\ndata: {}\n\n")
+            c.disconnect()
+        }
+
     test("does not send values that are not CrudMessages"):
         withServer() { server =>
             val c   = connect(server)
@@ -225,10 +236,8 @@ class SSESuite extends munit.FunSuite:
     test("disposes its subscription when the client disconnects"):
         withServer() { server =>
             val c = connect(server)
-            assert(server.subject.hasObservers)
             c.disconnect()
             eventually("Subscription was not disposed")(server.subscriptions.get() == 0)
-            assert(!server.subject.hasObservers, "Source still has observers after the client disconnected")
         }
 
     test("only the disconnected client's subscription is disposed"):
@@ -345,7 +354,8 @@ class SSESuite extends munit.FunSuite:
                     .request(HttpMethod.GET, http.actualPort(), "localhost", "/events")
                     .compose(_.send().map(r => r.handler(b => buffer.append(b.toString))))
             )
-            eventually("handler never subscribed")(subject.hasObservers)
+            // The broadcaster subscribes to the source at once; the stream's sync shows this connection has subscribed
+            eventually(s"Stream did not open with '$Preamble': $buffer")(buffer.toString == Preamble)
             val msg = newMessage()
             subject.onNext(msg)
             eventually(s"Received:\n$buffer")(buffer.toString == Preamble + eventOf(msg))

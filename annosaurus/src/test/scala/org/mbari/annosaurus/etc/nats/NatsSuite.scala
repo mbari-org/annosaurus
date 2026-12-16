@@ -20,7 +20,7 @@ import io.nats.client.impl.Headers
 import io.nats.client.{Message as NatsMessage, Nats as NatsClient}
 import io.reactivex.rxjava3.subjects.PublishSubject
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
-import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, CrudPublisher, Message}
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, CrudPublisher, Message, ReloadAllMessage}
 import org.mbari.annosaurus.repository.jpa.TransactionNotifier
 import org.mbari.annosaurus.repository.jpa.entity.{AssociationEntity, ImagedMomentEntity, ObservationEntity}
 import org.testcontainers.containers.GenericContainer
@@ -207,3 +207,17 @@ class NatsSuite extends munit.FunSuite:
             assertEquals(Option(otherRemote.poll(3000, TimeUnit.MILLISECONDS)), Some(expected))
             assertEquals(pollRemote(timeoutMs = 500), None)
         finally other.close()
+
+    test("reports a reload when the NATS connection is re-established, then keeps receiving"):
+        // Messages published while disconnected are lost, so SSE clients are told to reload everything
+        publisher.forceReconnect()
+        assertEquals(pollRemote(), Some(ReloadAllMessage))
+        val msg = CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.Observation, UUID.randomUUID())
+        publishAsOtherInstance(msg.toJson)
+        assertEquals(pollRemote(), Some(msg))
+        assertEquals(pollRemote(timeoutMs = 500), None, "Expected one reload per reconnect")
+
+    test("does not publish a reload to NATS"):
+        publisher.forceReconnect()
+        assertEquals(pollRemote(), Some(ReloadAllMessage))
+        assertEquals(Option(received.poll(500, TimeUnit.MILLISECONDS)), None)

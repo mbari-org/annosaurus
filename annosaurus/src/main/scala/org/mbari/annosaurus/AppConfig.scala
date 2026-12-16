@@ -84,7 +84,9 @@ object AppConfig:
     lazy val DefaultSseConfig: Option[SseConfig] =
         try
             val enable = Config.getBoolean("messaging.sse.enable")
-            val keepAliveMillis = Config.getLong("messaging.sse.keepalive")
+            //Reads `messaging.sse`. `keepalive` is a HOCON duration such as `30 seconds`. A bare number, or a string holding
+            //only a number (as an environment variable is), means milliseconds, so older settings like `30000` still work.
+            val keepAliveMillis = Config.getDuration("messaging.sse.keepalive").toMillis
             Some(SseConfig(enable, keepAliveMillis))
         catch
             case NonFatal(e) =>

@@ -25,18 +25,17 @@ import org.mbari.annosaurus.etc.jdk.Loggers
 import org.mbari.annosaurus.etc.jdk.Loggers.given
 import org.mbari.annosaurus.etc.sse.SseObservable.ServerSentEvent
 
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong, AtomicReference}
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.util.control.NonFatal
 
 /**
  * Vert.x route handler that streams ServerSentEvents to a client. Each request gets its own subscription to the
  * source, which is released when the client disconnects.
  *
- * @param source The events to send, already formatted for the wire. Use [[SseObservable]] to build them from
- *   CrudMessages.
- * @param keepAliveMillis How often a `: ping` comment is sent so that proxies don't close idle connections
+ * @param source The events to send, already formatted for the wire, including keep-alive pings. Normally
+ *   [[SseBroadcaster.events]], which is built from CrudMessages with [[SseObservable]].
  */
-class SSE(source: Observable[ServerSentEvent], keepAliveMillis: Long = 30000L) extends Handler[RoutingContext]:
+class SSE(source: Observable[ServerSentEvent]) extends Handler[RoutingContext]:
 
     private val log = Loggers(getClass)
 
@@ -58,14 +57,11 @@ class SSE(source: Observable[ServerSentEvent], keepAliveMillis: Long = 30000L) e
             .putHeader("X-Accel-Buffering", "no")
         response.write(SSE.RetryFrame)
 
-        // Set once the subscription and timer exist, below
+        // Set once the subscription exists, below
         val disposable = new AtomicReference[Disposable]()
-        val timerId    = new AtomicLong(-1)
 
         def cleanup(): Unit =
-            if closed.compareAndSet(false, true) then
-                vertx.cancelTimer(timerId.get())
-                Option(disposable.get()).foreach(_.dispose())
+            if closed.compareAndSet(false, true) then Option(disposable.get()).foreach(_.dispose())
 
         // Writes must happen on the request's Vert.x context; messages arrive on database threads
         def send(text: String): Unit =
@@ -87,8 +83,6 @@ class SSE(source: Observable[ServerSentEvent], keepAliveMillis: Long = 30000L) e
         // returns, so the order isn't visible on the wire there, but don't rely on that.)
         disposable.set(source.subscribe(m => send(m.value)))
         response.write(SSE.SyncFrame)
-
-        timerId.set(vertx.setPeriodic(keepAliveMillis, _ => send(": ping\n\n")))
 
         // addEndHandler (not response.closeHandler) so handlers registered by earlier routes, such as the request
         // logger in Main, are kept. It fires when the response ends or the connection closes.
@@ -116,8 +110,10 @@ object SSE:
                     config <- opt 
                     if config.enable
                 yield
-                    val sseSource = SseObservable(source)
-                    SSE(sseSource, config.keepAliveMillis)
+                    // One bounded queue, broadcaster thread and heartbeat per instance, shared by every connection. Its
+                    // thread is a daemon, and it lives as long as the server, so it isn't closed explicitly.
+                    val broadcaster = SseBroadcaster(SseObservable(source), config.keepAliveMillis)
+                    SSE(broadcaster.events)
             catch
                 case NonFatal(e) =>
                     log.atError.withCause(e).log("Failed to initialize SSE publisher")

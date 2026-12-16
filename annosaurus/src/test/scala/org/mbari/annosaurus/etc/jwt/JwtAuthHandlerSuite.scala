@@ -56,7 +56,7 @@ class JwtAuthHandlerSuite extends munit.FunSuite:
         val subs   = new AtomicInteger(0)
         val source = SseObservable(PublishSubject.create[Any]()).doOnSubscribe(_ => subs.incrementAndGet())
         val router = Router.router(vertx)
-        router.get("/events").handler(JwtAuthHandler(jwtService, allowQueryToken)).handler(SSE(source, 600000L))
+        router.get("/events").handler(JwtAuthHandler(jwtService, allowQueryToken)).handler(SSE(source))
         val http   = await(vertx.createHttpServer().requestHandler(router).listen(0))
         try
             val options = new RequestOptions()

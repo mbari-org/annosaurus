@@ -7,11 +7,11 @@ object Dependencies {
     lazy val circeGeneric            = "io.circe"                      %% "circe-generic"              % circeVersion
     lazy val circeParser             = "io.circe"                      %% "circe-parser"               % circeVersion
     lazy val commonsCodec            = "commons-codec"                  % "commons-codec"              % "1.23.0"
-    val flywayVersion                = "13.13.0"
+    val flywayVersion                = "13.15.0"
     lazy val flywayCore              = "org.flywaydb"                   % "flyway-core"                % flywayVersion
     lazy val flywaySqlserver         = "org.flywaydb"                   % "flyway-sqlserver"           % flywayVersion
     lazy val flywayPostgres          = "org.flywaydb"                   % "flyway-database-postgresql" % flywayVersion
-    val hibernateVersion             = "7.4.17.Final" // See https://github.com/mbari-org/annosaurus/issues/47
+    val hibernateVersion             = "7.4.18.Final" // See https://github.com/mbari-org/annosaurus/issues/47
     lazy val hibernateCore           = "org.hibernate.orm"              % "hibernate-core"             % hibernateVersion
     lazy val hibernateEnvers         = "org.hibernate.orm"              % "hibernate-envers"           % hibernateVersion
     lazy val hibernateHikari         = "org.hibernate.orm"              % "hibernate-hikaricp"         % hibernateVersion
@@ -33,7 +33,7 @@ object Dependencies {
     lazy val slf4jJul                = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jLog4j              = "org.slf4j"                      % "log4j-over-slf4j"           % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion
-    private val tapirVersion         = "1.14.2"
+    private val tapirVersion         = "1.14.4"
     lazy val tapirCirce              = "com.softwaremill.sttp.tapir"   %% "tapir-json-circe"           % tapirVersion
     lazy val tapirHelidon            = "com.softwaremill.sttp.tapir"   %% "tapir-nima-server"          % tapirVersion
     lazy val tapirPrometheus         = "com.softwaremill.sttp.tapir"   %% "tapir-prometheus-metrics"   % tapirVersion
