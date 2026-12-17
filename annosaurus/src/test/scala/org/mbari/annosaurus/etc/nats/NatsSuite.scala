@@ -27,6 +27,7 @@ import org.testcontainers.containers.GenericContainer
 import org.testcontainers.utility.DockerImageName
 
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.{LinkedBlockingQueue, TimeUnit}
 
@@ -65,7 +66,9 @@ class NatsSuite extends munit.FunSuite:
     val remoteReceived = new LinkedBlockingQueue[Message[?]]()
     publisher.remote.subscribe(m => remoteReceived.offer(m))
 
-    Thread.sleep(200) // let the subscriptions establish before tests run
+    nc.flush(Duration.ofSeconds(2))
+    // Nats connects in the background. Don't start the tests until it is subscribed.
+    assert(publisher.awaitReady(Duration.ofSeconds(10)), "Nats never subscribed")
 
     override def afterAll(): Unit =
         crudPublisher.close()
@@ -199,8 +202,10 @@ class NatsSuite extends munit.FunSuite:
         val other          = Nats.autowire(Some(config), otherSubject).getOrElse(fail("second instance failed"))
         val otherRemote    = new LinkedBlockingQueue[Message[?]]()
         other.remote.subscribe(m => otherRemote.offer(m))
-        Thread.sleep(200)
         try
+            assert(other.awaitReady(Duration.ofSeconds(10)), "The second instance never subscribed")
+            // Its first subscription is announced with a reload, since anything published before it was missed
+            assertEquals(Option(otherRemote.poll(3000, TimeUnit.MILLISECONDS)), Some(ReloadAllMessage))
             val uuid = UUID.randomUUID()
             fireEvent(TransactionNotifier.Action.CREATE, classOf[ObservationEntity], uuid)
             val expected = CrudMessage(CrudMessage.Actions.Created, CrudMessage.DataTypes.Observation, uuid)
@@ -221,3 +226,26 @@ class NatsSuite extends munit.FunSuite:
         publisher.forceReconnect()
         assertEquals(pollRemote(), Some(ReloadAllMessage))
         assertEquals(Option(received.poll(500, TimeUnit.MILLISECONDS)), None)
+
+    test("keeps publishing after the NATS connection is re-established"):
+        publisher.forceReconnect()
+        assertEquals(pollRemote(), Some(ReloadAllMessage))
+        val uuid = UUID.randomUUID()
+        fireEvent(TransactionNotifier.Action.UPDATE, classOf[ObservationEntity], uuid)
+        assertEquals(
+            pollMessage(),
+            Some(CrudMessage(CrudMessage.Actions.Updated, CrudMessage.DataTypes.Observation, uuid))
+        )
+
+    test("publishes identical messages queued together once"):
+        val msg = CrudMessage(CrudMessage.Actions.Updated, CrudMessage.DataTypes.Observation, UUID.randomUUID())
+        (1 to 20).foreach(_ => subject.onNext(msg))
+        Thread.sleep(500)
+        assert(received.size() >= 1 && received.size() < 20, s"Expected coalescing but received ${received.size()}")
+
+    test("autowire does nothing when NATS is disabled or unconfigured"):
+        def connectThreads = Thread.getAllStackTraces.keySet.toArray.count(_.asInstanceOf[Thread].getName == "Nats-connect")
+        val before = connectThreads
+        assertEquals(Nats.autowire(None, subject), None)
+        assertEquals(Nats.autowire(Some(config.copy(enable = false)), subject), None)
+        assertEquals(connectThreads, before, "A disabled NATS must not start connecting")
