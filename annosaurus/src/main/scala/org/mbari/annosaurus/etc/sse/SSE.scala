@@ -34,7 +34,7 @@ import scala.util.control.NonFatal
  * source, which is released when the client disconnects.
  *
  * @param source The events to send, already formatted for the wire, including keep-alive pings. Normally
- *   [[SseBroadcaster.events]], which is built from CrudMessages with [[SseObservable]].
+ *   [[SseBroadcaster.events]], which is built from the service's change messages with [[SseObservable]].
  */
 class SSE(source: Observable[ServerSentEvent], maxPending: Int = SSE.MaxPending) extends Handler[RoutingContext]:
 

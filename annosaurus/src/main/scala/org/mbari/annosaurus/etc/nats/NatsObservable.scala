@@ -16,28 +16,29 @@
 
 package org.mbari.annosaurus.etc.nats
 
-import io.circe.parser.decode
 import io.reactivex.rxjava3.core.Observable
-import io.reactivex.rxjava3.schedulers.Schedulers
 import org.mbari.annosaurus.etc.circe.CirceCodecs.given
-import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, Message}
+import org.mbari.annosaurus.messaging.{BulkCrudMessage, CrudMessage, Message, ReloadAllMessage}
 
 import java.util.Optional
 
 /**
- * Converts between the event bus and the JSON messages carried on the NATS topic.
+ * Converts between the event bus and the JSON messages carried on the NATS topic. The annosaurus-specific half of
+ * [[Nats]].
  *
  * Every [[CrudMessage]] (all data types) and every [[BulkCrudMessage]] is published. Subscribers can tell them apart
  * by shape: a CrudMessage has a `uuid`, a BulkCrudMessage has a `count`.
  */
-object NatsObservable {
+object NatsObservable extends NatsProtocol[Message[?]]:
 
     /**
-     * Selects the messages from the event bus that should be published to NATS, scheduling subscription work on the
-     * RxJava I/O scheduler.
+     * Selects the messages from the event bus that should be published to NATS. [[ReloadAllMessage]] is never
+     * published: it only tells this instance's SSE clients to reload.
      *
-     * @param source the source observable to adapt, typically the shared EventBus
-     * @return the CrudMessages and BulkCrudMessages from the source, in order
+     * @param source
+     *   the source observable to adapt, typically the shared EventBus
+     * @return
+     *   the CrudMessages and BulkCrudMessages from the source, in order
      */
     def apply(source: Observable[?]): Observable[Message[?]] = source
         .mapOptional[Message[?]] {
@@ -45,14 +46,22 @@ object NatsObservable {
             case m: BulkCrudMessage => Optional.of(m)
             case _                  => Optional.empty()
         }
-        .subscribeOn(Schedulers.io())
+
+    override val originHeader: String = "Annosaurus-Origin"
+
+    override def encode(message: Message[?]): String = message.toJson
+
+    override def decode(json: String): Option[Message[?]] = parse(json)
+
+    override val reloadAll: Message[?] = ReloadAllMessage
 
     /**
      * Parses a message received from NATS.
      *
-     * @param json the message body
-     * @return the CrudMessage or BulkCrudMessage it contains, or None if it is neither
+     * @param json
+     *   the message body
+     * @return
+     *   the CrudMessage or BulkCrudMessage it contains, or None if it is neither
      */
     def parse(json: String): Option[Message[?]] =
-        decode[CrudMessage](json).toOption.orElse(decode[BulkCrudMessage](json).toOption)
-}
+        io.circe.parser.decode[CrudMessage](json).toOption.orElse(io.circe.parser.decode[BulkCrudMessage](json).toOption)

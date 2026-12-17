@@ -18,8 +18,8 @@ package org.mbari.annosaurus.messaging
 
 /**
  * Signals that changes may have been missed, so anything may have changed and consumers should reload everything.
- * Emitted on [[org.mbari.annosaurus.etc.nats.Nats.remote]] when the NATS connection is re-established, because
- * messages published by other instances while it was down are lost. SSE clients receive it as `reload {}`.
+ * Emitted on [[org.mbari.annosaurus.etc.nats.Nats.remote]] each time the NATS subscription is established or restored, because
+ * messages published by other instances while this one wasn't subscribed are lost. SSE clients receive it as `reload {}`.
  *
  * It describes this instance's view of other instances' changes, so it is never published to NATS.
  */
