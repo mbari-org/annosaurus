@@ -21,9 +21,9 @@ object Dependencies {
     lazy val javaxTransaction        = "javax.transaction"              % "jta"                        % "1.1"
     lazy val junit                   = "junit"                          % "junit"                      % "4.13.2"
     lazy val jnats                   = "io.nats"                        % "jnats"                      % "2.27.0"
-    lazy val logbackClassic          = "ch.qos.logback"                 % "logback-classic"            % "1.6.8"
+    lazy val logbackClassic          = "ch.qos.logback"                 % "logback-classic"            % "1.6.10"
     lazy val mssqlserver             = "com.microsoft.sqlserver"        % "mssql-jdbc"                 % "13.6.3.jre11"
-    lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.6"
+    lazy val munit                   = "org.scalameta"                 %% "munit"                      % "1.3.7"
     lazy val oracle                  = "com.oracle.ojdbc"               % "ojdbc8"                     % "19.3.0.0"
     lazy val postgresql              = "org.postgresql"                 % "postgresql"                 % "42.7.15"
     lazy val rxJava3                 = "io.reactivex.rxjava3"           % "rxjava"                     % "3.1.12"
@@ -33,7 +33,7 @@ object Dependencies {
     lazy val slf4jJul                = "org.slf4j"                      % "jul-to-slf4j"               % slf4jVersion
     lazy val slf4jLog4j              = "org.slf4j"                      % "log4j-over-slf4j"           % slf4jVersion
     lazy val slf4jSystem             = "org.slf4j"                      % "slf4j-jdk-platform-logging" % slf4jVersion
-    private val tapirVersion         = "1.14.4"
+    private val tapirVersion         = "1.14.5"
     lazy val tapirCirce              = "com.softwaremill.sttp.tapir"   %% "tapir-json-circe"           % tapirVersion
     lazy val tapirHelidon            = "com.softwaremill.sttp.tapir"   %% "tapir-nima-server"          % tapirVersion
     lazy val tapirPrometheus         = "com.softwaremill.sttp.tapir"   %% "tapir-prometheus-metrics"   % tapirVersion
